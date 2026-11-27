@@ -1,0 +1,28 @@
+import { Bot, Send } from 'lucide-react'
+
+/** 右侧 Agent 对话面板：阶段 0 为占位结构，对话与工具调用在后续阶段接入 */
+export function ChatPanel() {
+  return (
+    <aside className="flex w-80 shrink-0 flex-col border-l border-border">
+      <div className="flex h-12 items-center gap-2 border-b border-border px-4">
+        <Bot size={16} />
+        <span className="text-sm font-medium">创作助手</span>
+      </div>
+
+      <div className="flex flex-1 items-center justify-center px-6 text-center text-sm text-muted-foreground">
+        <p>和 AI 讨论剧情、打磨文字，或直接让它修改设定与章节。</p>
+      </div>
+
+      <div className="border-t border-border p-3">
+        <div className="flex items-center gap-2 rounded-lg border border-input px-3 py-2">
+          <input
+            disabled
+            placeholder="输入你的想法…（即将上线）"
+            className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+          />
+          <Send size={16} className="text-muted-foreground" />
+        </div>
+      </div>
+    </aside>
+  )
+}
