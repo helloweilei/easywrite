@@ -1,9 +1,13 @@
 import { Bot, Send } from 'lucide-react'
 
-/** 右侧 Agent 对话面板：阶段 0 为占位结构，对话与工具调用在后续阶段接入 */
-export function ChatPanel() {
+/** 右侧 Agent 对话面板：阶段 0 为占位结构；宽度由父级传入以支持拖拽调节 */
+interface ChatPanelProps {
+  width: number
+}
+
+export function ChatPanel({ width }: ChatPanelProps) {
   return (
-    <aside className="flex w-80 shrink-0 flex-col border-l border-border">
+    <aside style={{ width }} className="flex shrink-0 flex-col border-l border-border">
       <div className="flex h-12 items-center gap-2 border-b border-border px-4">
         <Bot size={16} />
         <span className="text-sm font-medium">创作助手</span>

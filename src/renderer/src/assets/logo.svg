@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" role="img" aria-label="EasyWrite">
+  <defs>
+    <linearGradient id="ew-logo-gradient" x1="0" y1="0" x2="48" y2="48" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#6366F1"/>
+      <stop offset="1" stop-color="#A855F7"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="44" height="44" rx="12" fill="url(#ew-logo-gradient)"/>
+  <path d="M24 10 L31.5 22 L24 36 L16.5 22 Z" fill="#ffffff"/>
+  <path d="M24 21 L24 33.5" stroke="#7C5CF0" stroke-width="1.6" stroke-linecap="round"/>
+  <circle cx="24" cy="22" r="2.1" fill="#7C5CF0"/>
+</svg>

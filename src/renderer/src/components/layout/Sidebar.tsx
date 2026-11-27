@@ -1,5 +1,6 @@
 import { BookOpen, Folder, Library, Moon, Settings, Sparkles, Sun } from 'lucide-react'
 import { useThemeStore } from '@renderer/store/theme'
+import { Logo } from '@renderer/components/brand/Logo'
 
 // 主导航入口（阶段 0 为占位，路由切换在后续阶段接入）
 const NAV_ITEMS = [
@@ -17,8 +18,8 @@ export function Sidebar() {
 
   return (
     <aside className="flex w-16 shrink-0 flex-col items-center border-r border-border py-4">
-      <div className="mb-6 flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-sm font-bold text-primary-foreground">
-        EW
+      <div className="mb-6">
+        <Logo size={36} />
       </div>
 
       <nav className="flex flex-1 flex-col gap-1">
