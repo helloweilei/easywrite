@@ -1,40 +1,67 @@
-import { BookOpen, Folder, Library, Moon, Settings, Sparkles, Sun } from 'lucide-react'
+import { BookOpen, Folder, ListTree, Moon, Settings, Sparkles, Sun } from 'lucide-react'
 import { useThemeStore } from '@renderer/store/theme'
+import { useAppStore, type AppView } from '@renderer/store/app'
 import { Logo } from '@renderer/components/brand/Logo'
-
-// 主导航入口（阶段 0 为占位，路由切换在后续阶段接入）
-const NAV_ITEMS = [
-  { key: 'project', label: '项目', icon: Folder },
-  { key: 'create', label: '创作', icon: Sparkles },
-  { key: 'world', label: '设定', icon: Library },
-  { key: 'chapter', label: '章节', icon: BookOpen }
-]
+import { cn } from '@renderer/lib/utils'
 
 const iconButton =
-  'flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground'
+  'flex h-10 w-10 items-center justify-center rounded-lg transition-colors'
 
+/** 左侧主导航：项目 / 创作 / 大纲 / 托管 + 底部主题与设置 */
 export function Sidebar() {
   const { theme, toggle } = useThemeStore()
+  const view = useAppStore((s) => s.view)
+  const projectId = useAppStore((s) => s.projectId)
+  const setView = useAppStore((s) => s.setView)
+  const goHome = useAppStore((s) => s.goHome)
+
+  // 项目内视图在未打开项目时禁用
+  const items: { key: AppView; label: string; icon: typeof Folder; disabled?: boolean }[] = [
+    { key: 'home', label: '项目', icon: Folder },
+    { key: 'chapters', label: '创作', icon: BookOpen, disabled: !projectId },
+    { key: 'outline', label: '大纲', icon: ListTree, disabled: !projectId },
+    { key: 'pipeline', label: '托管', icon: Sparkles, disabled: !projectId }
+  ]
 
   return (
     <aside className="flex w-16 shrink-0 flex-col items-center border-r border-border py-4">
-      <div className="mb-6">
+      <button className="mb-6" title="返回首页" onClick={goHome}>
         <Logo size={36} />
-      </div>
+      </button>
 
       <nav className="flex flex-1 flex-col gap-1">
-        {NAV_ITEMS.map(({ key, label, icon: Icon }) => (
-          <button key={key} title={label} className={iconButton}>
+        {items.map(({ key, label, icon: Icon, disabled }) => (
+          <button
+            key={key}
+            title={label}
+            disabled={disabled}
+            onClick={() => (key === 'home' ? goHome() : setView(key))}
+            className={cn(
+              iconButton,
+              disabled
+                ? 'cursor-not-allowed text-muted-foreground/40'
+                : view === key
+                  ? 'bg-accent text-accent-foreground'
+                  : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
+            )}
+          >
             <Icon size={20} />
           </button>
         ))}
       </nav>
 
       <div className="flex flex-col gap-1">
-        <button title="切换主题" onClick={toggle} className={iconButton}>
+        <button title="切换主题" onClick={toggle} className={cn(iconButton, 'text-muted-foreground hover:bg-accent')}>
           {theme === 'dark' ? <Sun size={20} /> : <Moon size={20} />}
         </button>
-        <button title="设置" className={iconButton}>
+        <button
+          title="设置"
+          onClick={() => setView('settings')}
+          className={cn(
+            iconButton,
+            view === 'settings' ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-accent'
+          )}
+        >
           <Settings size={20} />
         </button>
       </div>

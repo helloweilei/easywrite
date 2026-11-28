@@ -19,6 +19,86 @@ export interface Project {
 /** 列表页使用的精简字段，避免整行传输 */
 export type ProjectSummary = Pick<Project, 'id' | 'name' | 'synopsis' | 'updatedAt'>
 
+// ---------------- 章节 ----------------
+
+export type ChapterStatus = 'draft' | 'done'
+
+export interface Chapter {
+  id: string
+  projectId: string
+  title: string
+  order: number
+  /** 本章摘要（用于后续生成的上下文滚动摘要） */
+  summary: string
+  status: ChapterStatus
+  createdAt: string
+  updatedAt: string
+}
+
+/** 读取单章时连同正文一起返回（正文存文件系统） */
+export interface ChapterWithContent extends Chapter {
+  content: string
+}
+
+// ---------------- 大纲 ----------------
+
+export type OutlineNodeType = 'root' | 'volume' | 'chapter' | 'beat'
+
+export interface OutlineNode {
+  id: string
+  projectId: string
+  parentId: string | null
+  type: OutlineNodeType
+  title: string
+  /** 细纲内容：核心事件 / 冲突 / 结尾钩子 */
+  content: string
+  order: number
+}
+
+// ---------------- 世界观 / 角色 ----------------
+
+export interface WorldSection {
+  id: string
+  projectId: string
+  title: string
+  content: string
+  order: number
+}
+
+export interface Character {
+  id: string
+  projectId: string
+  name: string
+  /** 人设描述（Markdown 文本） */
+  profile: string
+  order: number
+}
+
+// ---------------- 模型配置 ----------------
+
+export interface ModelConfig {
+  id: string
+  provider: string
+  baseUrl: string
+  model: string
+  temperature: number
+  isDefault: boolean
+  /** 是否已保存密钥；明文密钥绝不下发到渲染进程 */
+  hasApiKey: boolean
+}
+
+// ---------------- 流水线进度 ----------------
+
+export type PipelineStage = 'world' | 'characters' | 'outline' | 'chapters' | 'done'
+
+export interface PipelineProgress {
+  projectId: string
+  stage: PipelineStage
+  message: string
+  current: number
+  total: number
+}
+
 /**
  * 所有 IPC 的统一返回结构：渲染进程只面对该结构，失败信息可读、可提示。
  */

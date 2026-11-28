@@ -6,7 +6,8 @@ import { mkdirSync } from 'node:fs'
 // 单例 SQLite 连接：数据库文件存放在用户数据目录，随安装包升级不丢失。
 let db: Database.Database | null = null
 
-// 阶段 0 仅包含项目表；章节、角色、技能等表在对应阶段补充迁移。
+// 统一使用 CREATE TABLE IF NOT EXISTS，启动时幂等建表；后续结构性变更再引入版本化迁移。
+// 排序字段用 sort_order（避免 order 关键字），角色表用 characters（避免 character 关键字）。
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS project (
   id             TEXT PRIMARY KEY,
@@ -17,6 +18,54 @@ CREATE TABLE IF NOT EXISTS project (
   status         TEXT NOT NULL DEFAULT 'draft',
   created_at     TEXT NOT NULL,
   updated_at     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS model_config (
+  id         TEXT PRIMARY KEY,
+  provider   TEXT NOT NULL,
+  base_url   TEXT NOT NULL,
+  model      TEXT NOT NULL,
+  api_key    TEXT NOT NULL DEFAULT '',
+  temperature REAL NOT NULL DEFAULT 0.8,
+  is_default INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS chapter (
+  id         TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  title      TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  summary    TEXT NOT NULL DEFAULT '',
+  status     TEXT NOT NULL DEFAULT 'draft',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS outline_node (
+  id         TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  parent_id  TEXT,
+  type       TEXT NOT NULL DEFAULT 'chapter',
+  title      TEXT NOT NULL,
+  content    TEXT NOT NULL DEFAULT '',
+  sort_order INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS world_section (
+  id         TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  title      TEXT NOT NULL,
+  content    TEXT NOT NULL DEFAULT '',
+  sort_order INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS characters (
+  id         TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  name       TEXT NOT NULL,
+  profile    TEXT NOT NULL DEFAULT '',
+  sort_order INTEGER NOT NULL DEFAULT 0
 );
 `
 

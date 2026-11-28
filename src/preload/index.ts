@@ -1,6 +1,21 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { Project, ProjectSummary, IpcResult } from '@shared/types'
-import type { CreateProjectInput } from '@shared/ipc-schema'
+import type {
+  Chapter,
+  ChapterWithContent,
+  ModelConfig,
+  OutlineNode,
+  Project,
+  ProjectSummary,
+  IpcResult
+} from '@shared/types'
+import type {
+  CreateChapterInput,
+  CreateProjectInput,
+  PipelineRunInput,
+  RewriteInput,
+  SaveChapterInput,
+  SaveModelInput
+} from '@shared/ipc-schema'
 import {
   IPC_CHANNELS,
   IPC_EVENTS,
@@ -14,21 +29,48 @@ function invoke<T>(channel: IpcChannel, payload?: unknown): Promise<IpcResult<T>
 }
 
 /** 订阅指定广播事件，返回取消订阅函数（组件卸载时务必调用以避免泄漏） */
-function subscribe(channel: IpcEventChannel, listener: () => void): () => void {
-  const subscription = () => listener()
+function subscribe(channel: IpcEventChannel, listener: (payload: unknown) => void): () => void {
+  const subscription = (_event: unknown, payload: unknown) => listener(payload)
   ipcRenderer.on(channel, subscription)
   return () => ipcRenderer.removeListener(channel, subscription)
 }
 
 const api = {
   project: {
-    list: () => invoke<ProjectSummary[]>(IPC_CHANNELS.project.list),
+    list: () => invoke<ProjectSummary[]>('project:list'),
     get: (id: string) => invoke<Project>(IPC_CHANNELS.project.get, id),
     create: (input: CreateProjectInput) => invoke<Project>(IPC_CHANNELS.project.create, input),
     remove: (id: string) => invoke<void>(IPC_CHANNELS.project.delete, id)
   },
+  model: {
+    list: () => invoke<ModelConfig[]>(IPC_CHANNELS.model.list),
+    save: (input: SaveModelInput) => invoke<ModelConfig>(IPC_CHANNELS.model.save, input),
+    remove: (id: string) => invoke<void>(IPC_CHANNELS.model.remove, id),
+    test: (id: string) => invoke<string>(IPC_CHANNELS.model.test, id)
+  },
+  chapter: {
+    list: (projectId: string) => invoke<Chapter[]>(IPC_CHANNELS.chapter.list, projectId),
+    get: (id: string) => invoke<ChapterWithContent>(IPC_CHANNELS.chapter.get, id),
+    create: (input: CreateChapterInput) => invoke<Chapter>(IPC_CHANNELS.chapter.create, input),
+    save: (input: SaveChapterInput) => invoke<Chapter>(IPC_CHANNELS.chapter.save, input),
+    remove: (id: string) => invoke<void>(IPC_CHANNELS.chapter.remove, id),
+    generate: (input: { projectId: string; chapterId: string }) =>
+      invoke<void>(IPC_CHANNELS.chapter.generate, input),
+    continue: (input: { projectId: string; chapterId: string }) =>
+      invoke<void>(IPC_CHANNELS.chapter.continue, input),
+    rewrite: (input: RewriteInput) => invoke<void>(IPC_CHANNELS.chapter.rewrite, input),
+    stop: (chapterId: string) => invoke<void>(IPC_CHANNELS.chapter.stop, chapterId)
+  },
+  outline: {
+    get: (projectId: string) => invoke<OutlineNode[]>(IPC_CHANNELS.outline.get, projectId),
+    generate: (projectId: string) => invoke<void>(IPC_CHANNELS.outline.generate, projectId)
+  },
+  pipeline: {
+    run: (input: PipelineRunInput) => invoke<void>(IPC_CHANNELS.pipeline.run, input),
+    stop: (projectId: string) => invoke<void>(IPC_CHANNELS.pipeline.stop, projectId)
+  },
   events: {
-    /** 订阅任意广播事件（通道受 IpcEventChannel 约束） */
+    /** 订阅任意广播事件（通道受 IpcEventChannel 约束），回调收到事件 payload */
     on: subscribe,
     /** 项目数据变更（新建 / 删除 / 其它窗口或 Agent 的改动） */
     onProjectChanged: (listener: () => void) => subscribe(IPC_EVENTS.projectChanged, listener)

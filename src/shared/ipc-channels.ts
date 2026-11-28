@@ -9,15 +9,56 @@ export const IPC_CHANNELS = {
     get: 'project:get',
     create: 'project:create',
     delete: 'project:delete'
+  },
+  model: {
+    list: 'model:list',
+    save: 'model:save',
+    remove: 'model:delete',
+    test: 'model:test'
+  },
+  chapter: {
+    list: 'chapter:list',
+    get: 'chapter:get',
+    create: 'chapter:create',
+    save: 'chapter:save',
+    remove: 'chapter:delete',
+    generate: 'chapter:generate',
+    continue: 'chapter:continue',
+    rewrite: 'chapter:rewrite',
+    stop: 'chapter:stop'
+  },
+  outline: {
+    get: 'outline:get',
+    generate: 'outline:generate'
+  },
+  pipeline: {
+    run: 'pipeline:run',
+    stop: 'pipeline:stop'
   }
 } as const
 
 export const IPC_EVENTS = {
-  projectChanged: 'project:changed'
+  projectChanged: 'project:changed',
+  /** 章节正文流式增量 / 完成 / 失败 */
+  chapterDelta: 'chapter:delta',
+  chapterDone: 'chapter:done',
+  chapterError: 'chapter:error',
+  chapterChanged: 'chapter:changed',
+  outlineChanged: 'outline:changed',
+  pipelineProgress: 'pipeline:progress',
+  pipelineDone: 'pipeline:done',
+  pipelineError: 'pipeline:error'
 } as const
 
+type ValuesOf<T> = T[keyof T]
+
+// 先取每个分组的值联合，再跨分组合并（若直接对「组联合」取 keyof 会得到交集，导致 never）
+type ChannelGroupValues = {
+  [K in keyof typeof IPC_CHANNELS]: ValuesOf<(typeof IPC_CHANNELS)[K]>
+}
+
 /** 所有请求/响应型通道名的联合类型 */
-export type IpcChannel = (typeof IPC_CHANNELS.project)[keyof typeof IPC_CHANNELS.project]
+export type IpcChannel = ValuesOf<ChannelGroupValues>
 
 /** 所有广播事件通道名的联合类型 */
 export type IpcEventChannel = (typeof IPC_EVENTS)[keyof typeof IPC_EVENTS]

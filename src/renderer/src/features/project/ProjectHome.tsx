@@ -2,11 +2,13 @@ import { useEffect, useState } from 'react'
 import { BookOpen, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@renderer/components/ui/button'
 import { useProjectStore } from '@renderer/store/project'
+import { useAppStore } from '@renderer/store/app'
 import { CreateProjectModal } from './CreateProjectModal'
 
 /** 首页工作台：项目卡片列表 + 新建入口 */
 export function ProjectHome() {
   const { projects, loading, error, load, remove } = useProjectStore()
+  const openProject = useAppStore((s) => s.openProject)
   const [creating, setCreating] = useState(false)
 
   useEffect(() => {
@@ -44,7 +46,8 @@ export function ProjectHome() {
           {projects.map((project) => (
             <div
               key={project.id}
-              className="group relative rounded-xl border border-border bg-card p-4 text-card-foreground transition-colors hover:border-ring"
+              onClick={() => openProject(project.id, project.name)}
+              className="group relative cursor-pointer rounded-xl border border-border bg-card p-4 text-card-foreground transition-colors hover:border-ring"
             >
               <h4 className="truncate font-medium">{project.name}</h4>
               <p className="mt-2 line-clamp-3 min-h-12 text-sm text-muted-foreground">
@@ -55,7 +58,8 @@ export function ProjectHome() {
               </p>
               <button
                 title="删除作品"
-                onClick={() => {
+                onClick={(e) => {
+                  e.stopPropagation()
                   if (confirm(`确定删除《${project.name}》吗？`)) void remove(project.id)
                 }}
                 className="absolute right-3 top-3 hidden h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive group-hover:flex"

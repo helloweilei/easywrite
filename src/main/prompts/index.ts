@@ -1,0 +1,107 @@
+import type { ChatMessage } from '../llm/client'
+
+// 各创作任务的提示词模板。结构化任务（世界观/角色/大纲）要求模型只输出 JSON，正文任务只输出纯文本。
+
+export interface ChapterContext {
+  projectName: string
+  synopsis: string
+  world: string
+  characters: string
+  chapterTitle: string
+  chapterOutline: string
+  prevSummary: string
+}
+
+/** 从模型输出中提取 JSON（容忍 ```json 代码块与前后多余文字） */
+export function extractJSON<T>(text: string): T {
+  const cleaned = text.replace(/```(?:json)?/g, '')
+  const start = cleaned.indexOf('{')
+  const end = cleaned.lastIndexOf('}')
+  if (start === -1 || end === -1 || end < start) {
+    throw new Error('模型未返回有效的 JSON，请重试')
+  }
+  return JSON.parse(cleaned.slice(start, end + 1)) as T
+}
+
+const WRITER_SYSTEM =
+  '你是一位经验丰富的网络小说作家，擅长根据大纲写出连贯、生动、有画面感的章节正文。'
+
+function contextBlock(ctx: ChapterContext): string {
+  return [
+    `【书名】${ctx.projectName}`,
+    `【简介】${ctx.synopsis || '（无）'}`,
+    `【世界观】\n${ctx.world || '（无）'}`,
+    `【主要角色】\n${ctx.characters || '（无）'}`,
+    `【前情提要】\n${ctx.prevSummary || '（这是开篇）'}`
+  ].join('\n\n')
+}
+
+/** 整章生成 */
+export function buildChapterMessages(ctx: ChapterContext): ChatMessage[] {
+  return [
+    { role: 'system', content: WRITER_SYSTEM },
+    {
+      role: 'user',
+      content: `${contextBlock(ctx)}\n\n【本章标题】${ctx.chapterTitle}\n【本章细纲】${ctx.chapterOutline || '（无，依据整体设定自由发挥）'}\n\n请创作本章正文，1500-2500 字，节奏紧凑、对话自然、符合人设与世界观。只输出正文，不要标题、不要解释、不要使用 markdown 标记。`
+    }
+  ]
+}
+
+/** 在已有正文基础上续写 */
+export function buildContinueMessages(ctx: ChapterContext, existing: string): ChatMessage[] {
+  return [
+    { role: 'system', content: WRITER_SYSTEM },
+    {
+      role: 'user',
+      content: `${contextBlock(ctx)}\n\n【本章标题】${ctx.chapterTitle}\n【本章已有正文】\n${existing}\n\n请顺着上文继续写 600-1200 字，保持文风与叙事连贯，不要重复已有内容，不要输出任何解释或标题。`
+    }
+  ]
+}
+
+/** 按指令改写指定文本 */
+export function buildRewriteMessages(
+  ctx: ChapterContext,
+  target: string,
+  instruction: string
+): ChatMessage[] {
+  return [
+    { role: 'system', content: WRITER_SYSTEM },
+    {
+      role: 'user',
+      content: `${contextBlock(ctx)}\n\n【待改写文本】\n${target}\n\n【改写要求】${instruction}\n\n请输出改写后的文本，只输出结果本身，不要解释、不要包裹引号或 markdown 标记。`
+    }
+  ]
+}
+
+/** 生成世界观设定（JSON） */
+export function buildWorldMessages(idea: string): ChatMessage[] {
+  return [
+    { role: 'system', content: '你是小说世界观设定专家，只输出 JSON，不要任何多余文字。' },
+    {
+      role: 'user',
+      content: `根据以下创意设计世界观设定：\n「${idea}」\n\n输出 JSON：{"sections":[{"title":"分节标题","content":"分节内容"}]}，包含 4-6 个分节（如时代背景、地理、力量体系/规则、势力组织、关键设定等），每个分节内容 100-200 字。`
+    }
+  ]
+}
+
+/** 生成主要角色（JSON） */
+export function buildCharactersMessages(idea: string, world: string): ChatMessage[] {
+  return [
+    { role: 'system', content: '你是小说角色设计专家，只输出 JSON，不要任何多余文字。' },
+    {
+      role: 'user',
+      content: `基于以下创意与世界观，设计主要角色。\n创意：「${idea}」\n世界观：${world}\n\n输出 JSON：{"characters":[{"name":"角色名","profile":"人设描述"}]}，包含 3-5 个角色（含主角与关键配角/反派），人设涵盖外貌、性格、背景、目标与能力，每个 80-150 字。`
+    }
+  ]
+}
+
+/** 生成章节大纲（JSON） */
+export function buildOutlineMessages(idea: string, world: string, characters: string): ChatMessage[] {
+  return [
+    { role: 'system', content: '你是小说大纲规划专家，只输出 JSON，不要任何多余文字。' },
+    {
+      role: 'user',
+      content: `基于以下信息规划章节大纲。\n创意：「${idea}」\n世界观：${world}\n角色：${characters}\n\n输出 JSON：{"chapters":[{"title":"章节标题","content":"本章细纲"}]}，规划 8-12 章，情节有起承转合、节奏递进，每章细纲说明核心事件、冲突与结尾钩子（60-120 字）。`
+    }
+  ]
+}

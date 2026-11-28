@@ -2,9 +2,31 @@ import { ipcMain } from 'electron'
 import { z, type ZodTypeAny } from 'zod'
 import { broadcast } from '../events'
 import * as projectRepo from '../db/project.repo'
-import { createProjectSchema, projectIdSchema } from '@shared/ipc-schema'
+import * as chapterRepo from '../db/chapter.repo'
+import * as outlineRepo from '../db/outline.repo'
+import * as modelRepo from '../db/model.repo'
+import {
+  chapterActionSchema,
+  chapterIdSchema,
+  createChapterSchema,
+  createProjectSchema,
+  modelIdSchema,
+  pipelineRunSchema,
+  projectIdSchema,
+  rewriteSchema,
+  saveChapterSchema,
+  saveModelSchema
+} from '@shared/ipc-schema'
 import { IPC_CHANNELS, IPC_EVENTS, type IpcChannel } from '@shared/ipc-channels'
 import { toUserMessage } from '../utils/errors'
+import {
+  continueChapter,
+  generateChapter,
+  rewriteChapter,
+  stopGeneration
+} from '../services/generation'
+import { generateOutlineOnly, runPipeline, stopPipeline } from '../pipeline/auto'
+import { testConnection } from '../llm/client'
 import type { IpcResult } from '@shared/types'
 
 /**
@@ -30,18 +52,60 @@ function handle<TSchema extends ZodTypeAny>(
 }
 
 export function registerIpcHandlers(): void {
+  // ---------- 项目 ----------
   handle(IPC_CHANNELS.project.list, z.undefined(), () => projectRepo.listProjects())
-
   handle(IPC_CHANNELS.project.get, projectIdSchema, (id) => projectRepo.getProject(id))
-
   handle(IPC_CHANNELS.project.create, createProjectSchema, (input) => {
     const project = projectRepo.createProject(input)
     broadcast(IPC_EVENTS.projectChanged)
     return project
   })
-
   handle(IPC_CHANNELS.project.delete, projectIdSchema, (id) => {
     projectRepo.deleteProject(id)
     broadcast(IPC_EVENTS.projectChanged)
   })
+
+  // ---------- 模型配置 ----------
+  handle(IPC_CHANNELS.model.list, z.undefined(), () => modelRepo.listModels())
+  handle(IPC_CHANNELS.model.save, saveModelSchema, (input) => modelRepo.saveModel(input))
+  handle(IPC_CHANNELS.model.remove, modelIdSchema, (id) => modelRepo.deleteModel(id))
+  handle(IPC_CHANNELS.model.test, modelIdSchema, (id) => testConnection(modelRepo.getModelForTest(id)))
+
+  // ---------- 章节 ----------
+  handle(IPC_CHANNELS.chapter.list, projectIdSchema, (projectId) => chapterRepo.listChapters(projectId))
+  handle(IPC_CHANNELS.chapter.get, chapterIdSchema, (id) => chapterRepo.getChapter(id))
+  handle(IPC_CHANNELS.chapter.create, createChapterSchema, (input) => {
+    const chapter = chapterRepo.createChapter(input)
+    broadcast(IPC_EVENTS.chapterChanged, { chapterId: chapter.id })
+    return chapter
+  })
+  handle(IPC_CHANNELS.chapter.save, saveChapterSchema, (input) => chapterRepo.saveChapter(input))
+  handle(IPC_CHANNELS.chapter.remove, chapterIdSchema, (id) => {
+    chapterRepo.deleteChapter(id)
+    broadcast(IPC_EVENTS.chapterChanged, { chapterId: id })
+  })
+
+  // 生成/续写/改写：后台流式执行，立即返回；结果通过 chapter:* 事件推送
+  handle(IPC_CHANNELS.chapter.generate, chapterActionSchema, ({ projectId, chapterId }) => {
+    void generateChapter(projectId, chapterId).catch(() => {})
+  })
+  handle(IPC_CHANNELS.chapter.continue, chapterActionSchema, ({ projectId, chapterId }) => {
+    void continueChapter(projectId, chapterId).catch(() => {})
+  })
+  handle(IPC_CHANNELS.chapter.rewrite, rewriteSchema, ({ projectId, chapterId, instruction, selection }) => {
+    void rewriteChapter(projectId, chapterId, instruction, selection).catch(() => {})
+  })
+  handle(IPC_CHANNELS.chapter.stop, chapterIdSchema, (chapterId) => stopGeneration(chapterId))
+
+  // ---------- 大纲 ----------
+  handle(IPC_CHANNELS.outline.get, projectIdSchema, (projectId) => outlineRepo.getOutline(projectId))
+  handle(IPC_CHANNELS.outline.generate, projectIdSchema, async (projectId) => {
+    await generateOutlineOnly(projectId)
+  })
+
+  // ---------- 一键托管流水线 ----------
+  handle(IPC_CHANNELS.pipeline.run, pipelineRunSchema, ({ projectId, idea }) => {
+    void runPipeline(projectId, idea).catch(() => {})
+  })
+  handle(IPC_CHANNELS.pipeline.stop, projectIdSchema, (projectId) => stopPipeline(projectId))
 }

@@ -14,3 +14,64 @@ export const createProjectSchema = z.object({
 })
 
 export type CreateProjectInput = z.infer<typeof createProjectSchema>
+
+// ---------------- 模型配置 ----------------
+
+export const saveModelSchema = z.object({
+  id: z.string().uuid().optional(),
+  provider: z.string().trim().min(1).default('deepseek'),
+  baseUrl: z.string().trim().url('Base URL 不合法'),
+  model: z.string().trim().min(1, '模型名不能为空'),
+  // 留空表示不修改已保存的密钥
+  apiKey: z.string().optional(),
+  temperature: z.number().min(0).max(2).default(0.8),
+  isDefault: z.boolean().default(true)
+})
+
+export type SaveModelInput = z.infer<typeof saveModelSchema>
+
+export const modelIdSchema = z.string().uuid()
+
+// ---------------- 章节 ----------------
+
+export const createChapterSchema = z.object({
+  projectId: projectIdSchema,
+  title: z.string().trim().min(1).default('未命名章节')
+})
+
+export type CreateChapterInput = z.infer<typeof createChapterSchema>
+
+export const saveChapterSchema = z.object({
+  id: z.string().uuid(),
+  title: z.string().trim().min(1).optional(),
+  content: z.string().optional(),
+  summary: z.string().optional()
+})
+
+export type SaveChapterInput = z.infer<typeof saveChapterSchema>
+
+export const chapterIdSchema = z.string().uuid()
+
+export const chapterActionSchema = z.object({
+  projectId: projectIdSchema,
+  chapterId: chapterIdSchema
+})
+
+export const rewriteSchema = z.object({
+  projectId: projectIdSchema,
+  chapterId: chapterIdSchema,
+  instruction: z.string().trim().min(1, '请描述改写要求'),
+  /** 选中的原文片段；为空则针对整章 */
+  selection: z.string().optional()
+})
+
+export type RewriteInput = z.infer<typeof rewriteSchema>
+
+// ---------------- 大纲 / 流水线 ----------------
+
+export const pipelineRunSchema = z.object({
+  projectId: projectIdSchema,
+  idea: z.string().trim().min(1, '请先描述你的创意')
+})
+
+export type PipelineRunInput = z.infer<typeof pipelineRunSchema>
