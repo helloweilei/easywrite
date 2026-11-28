@@ -4,7 +4,7 @@ import { useThemeStore } from './store/theme'
 import { ProjectHome } from './features/project/ProjectHome'
 
 export default function App() {
-  const theme = useThemeStore((s) => s.theme)
+  const theme = useThemeStore((state) => state.theme)
 
   // 将主题同步到根节点 class，驱动 Tailwind 的 dark: 变体
   useEffect(() => {

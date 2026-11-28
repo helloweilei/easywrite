@@ -13,13 +13,13 @@
 - 严格遵循既定进程分层：`main/`（主进程）、`preload/`（安全桥）、`renderer/`（UI）、`shared/`（跨进程共享类型与 schema）。
 - 渲染进程按「领域」组织：`features/<domain>` 内聚该领域的组件/钩子/逻辑；通用能力放 `components/`、`lib/`、`store/`。
 - 单一职责：一个文件只承担一类职责；超过约 300 行考虑拆分；函数超过约 50 行考虑拆解。
-- 依赖方向单向：`renderer → shared ← main`，禁止反向或跨层乱引；UI 不直接触碰数据库/文件系统。
+- 依赖方向单向：`renderer → shared ← main`，禁止反向或跨层乱引，禁止出现循环依赖；UI 不直接触碰数据库/文件系统。
 - UI 基础组件统一基于 Radix UI（shadcn 风格）封装，集中在 `components/ui/`；不重复自造按钮、弹窗等基础组件，新组件须复用既有封装与 `cn()`、cva 约定。
 - 配色统一走语义化设计令牌（`background/foreground/card/muted/primary/accent/border/destructive` 等，见 `tailwind.config.js` 与 `styles/index.css`），禁止在组件里硬编码 `zinc-*`/`gray-*` 等具体色值或散落 `dark:` 前缀；前景/背景作用于 `body`，保证 Radix Portal（Dialog/Select/Popover 等）渲染到 body 时颜色仍正确。
 
 ## 3. 可读性强
 
-- 命名达意：变量/函数用完整、可读的英文（如 `listProjects`、`toProject`），避免缩写歧义；布尔值用 `is/has/can` 前缀。
+- 命名达意：变量/函数用完整、可读的英文（如 `listProjects`、`toProject`），禁止使用单个字母变量名，避免缩写歧义；布尔值用 `is/has/can` 前缀。
 - 控制嵌套：优先「早返回（early return）」与「卫语句」，避免超过 2 层的 if/循环嵌套。
 - 用有名字的常量替代魔法值；枚举/字面量联合优于散落字符串。
 - 保持 API 一致：同类操作命名与返回结构一致（如 IPC 一律返回 `IpcResult<T>`）。
@@ -41,7 +41,7 @@
 ## 6. 安全（Electron 红线）
 
 - 必须 `contextIsolation: true`、`nodeIntegration: false`，通过 `preload` 的 `contextBridge` 暴露最小 API。
-- IPC 通道白名单化；所有跨进程入参用 zod 校验，返回统一 `IpcResult<T>`。
+- IPC 通道白名单化，通道名统一在 `shared/ipc-channels.ts` 定义（`IPC_CHANNELS` / `IPC_EVENTS`），禁止在各进程硬编码字符串；所有跨进程入参用 zod 校验，返回统一 `IpcResult<T>`。
 - 敏感信息（API Key）只存主进程/系统 keychain，绝不进入渲染进程或日志。
 
 ## 7. 类型与数据边界

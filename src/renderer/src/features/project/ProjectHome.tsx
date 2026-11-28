@@ -12,7 +12,7 @@ export function ProjectHome() {
   useEffect(() => {
     void load()
     // 订阅主进程的项目变更事件（如其它窗口/Agent 触发的改动）
-    const off = window.api.events.on('project:changed', () => void load())
+    const off = window.api.events.onProjectChanged(() => void load())
     return off
   }, [load])
 

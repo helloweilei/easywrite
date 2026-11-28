@@ -34,9 +34,9 @@ export interface ButtonProps
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
   ({ className, variant, size, asChild = false, type = 'button', ...props }, ref) => {
-    const Comp = asChild ? Slot : 'button'
+    const Component = asChild ? Slot : 'button'
     return (
-      <Comp
+      <Component
         ref={ref}
         type={asChild ? undefined : type}
         className={cn(buttonVariants({ variant, size }), className)}
