@@ -29,7 +29,18 @@ export const IPC_CHANNELS = {
   },
   outline: {
     get: 'outline:get',
-    generate: 'outline:generate'
+    generate: 'outline:generate',
+    create: 'outline:create',
+    save: 'outline:save',
+    remove: 'outline:remove',
+    reorder: 'outline:reorder',
+    createChapter: 'outline:createChapter'
+  },
+  world: {
+    get: 'world:get'
+  },
+  character: {
+    list: 'character:list'
   },
   pipeline: {
     run: 'pipeline:run',

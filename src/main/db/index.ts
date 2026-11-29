@@ -49,7 +49,8 @@ CREATE TABLE IF NOT EXISTS outline_node (
   type       TEXT NOT NULL DEFAULT 'chapter',
   title      TEXT NOT NULL,
   content    TEXT NOT NULL DEFAULT '',
-  sort_order INTEGER NOT NULL DEFAULT 0
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  chapter_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS world_section (
@@ -77,7 +78,17 @@ export function getDatabase(): Database.Database {
   db = new Database(join(dir, 'easywrite.db'))
   db.pragma('journal_mode = WAL')
   db.exec(SCHEMA)
+  // 幂等迁移：CREATE TABLE IF NOT EXISTS 不会给已存在的表补列，旧库需手动补 outline_node.chapter_id
+  migrateOutlineChapterId(db)
   return db
+}
+
+/** 为旧数据库补充 outline_node.chapter_id 列（已存在则跳过） */
+function migrateOutlineChapterId(db: Database.Database): void {
+  const columns = db.prepare('PRAGMA table_info(outline_node)').all() as { name: string }[]
+  if (!columns.some((column) => column.name === 'chapter_id')) {
+    db.exec('ALTER TABLE outline_node ADD COLUMN chapter_id TEXT')
+  }
 }
 
 /** 关闭数据库连接（应用退出时调用） */

@@ -73,14 +73,17 @@ export async function runPipeline(projectId: string, idea: string): Promise<void
     })
     const outline = extractJSON<{ chapters: { title: string; content: string }[] }>(outlineText)
     outlineRepo.replaceOutline(projectId, outline.chapters)
+    // 重新读取以获得稳定的大纲节点 id 与顺序，用于后续回写章节关联
+    const nodes = outlineRepo.getOutline(projectId)
     broadcast(IPC_EVENTS.outlineChanged, { projectId })
 
     // 4. 逐章正文（串行，保证前情摘要递进）
-    const total = outline.chapters.length
+    const total = nodes.length
     for (let i = 0; i < total; i++) {
-      const item = outline.chapters[i]
-      progress(projectId, 'chapters', `正在创作第 ${i + 1}/${total} 章：${item.title}`, i, total)
-      const chapter = chapterRepo.createChapter({ projectId, title: item.title })
+      const node = nodes[i]
+      progress(projectId, 'chapters', `正在创作第 ${i + 1}/${total} 章：${node.title}`, i, total)
+      const chapter = chapterRepo.createChapter({ projectId, title: node.title })
+      outlineRepo.linkChapter(node.id, chapter.id)
       await generateChapter(projectId, chapter.id)
     }
 

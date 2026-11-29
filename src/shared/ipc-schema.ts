@@ -67,7 +67,41 @@ export const rewriteSchema = z.object({
 
 export type RewriteInput = z.infer<typeof rewriteSchema>
 
-// ---------------- 大纲 / 流水线 ----------------
+// ---------------- 大纲编辑 / 章节联动 ----------------
+
+export const createOutlineNodeSchema = z.object({
+  projectId: projectIdSchema,
+  title: z.string().trim().min(1, '章节标题不能为空'),
+  content: z.string().optional()
+})
+
+export type CreateOutlineNodeInput = z.infer<typeof createOutlineNodeSchema>
+
+export const saveOutlineNodeSchema = z.object({
+  id: z.string().uuid(),
+  title: z.string().trim().min(1).optional(),
+  content: z.string().optional()
+})
+
+export type SaveOutlineNodeInput = z.infer<typeof saveOutlineNodeSchema>
+
+export const outlineNodeIdSchema = z.string().uuid()
+
+export const reorderOutlineSchema = z.object({
+  projectId: projectIdSchema,
+  orderedIds: z.array(z.string().uuid()).min(1)
+})
+
+export type ReorderOutlineInput = z.infer<typeof reorderOutlineSchema>
+
+export const outlineCreateChapterSchema = z.object({
+  projectId: projectIdSchema,
+  nodeId: outlineNodeIdSchema
+})
+
+export type OutlineCreateChapterInput = z.infer<typeof outlineCreateChapterSchema>
+
+// ---------------- 流水线 ----------------
 
 export const pipelineRunSchema = z.object({
   projectId: projectIdSchema,

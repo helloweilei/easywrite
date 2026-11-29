@@ -1,8 +1,10 @@
 import { useState, type FormEvent } from 'react'
+import { Check, Loader2, X } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle
 } from '@renderer/components/ui/dialog'
@@ -112,14 +114,22 @@ export function CreateProjectModal({ open, onClose }: CreateProjectModalProps) {
 
           {error && <p className="text-sm text-destructive">{error}</p>}
 
-          <div className="flex justify-end gap-2">
+          <DialogFooter>
             <Button variant="ghost" onClick={onClose}>
-              取消
+              <X size={16} /> 取消
             </Button>
             <Button type="submit" disabled={submitting}>
-              {submitting ? '创建中…' : '创建'}
+              {submitting ? (
+                <>
+                  <Loader2 size={16} className="animate-spin" /> 创建中…
+                </>
+              ) : (
+                <>
+                  <Check size={16} /> 创建
+                </>
+              )}
             </Button>
-          </div>
+          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>

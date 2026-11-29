@@ -2,19 +2,25 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type {
   Chapter,
   ChapterWithContent,
+  Character,
   ModelConfig,
   OutlineNode,
   Project,
   ProjectSummary,
+  WorldSection,
   IpcResult
 } from '@shared/types'
 import type {
   CreateChapterInput,
+  CreateOutlineNodeInput,
   CreateProjectInput,
+  OutlineCreateChapterInput,
   PipelineRunInput,
+  ReorderOutlineInput,
   RewriteInput,
   SaveChapterInput,
-  SaveModelInput
+  SaveModelInput,
+  SaveOutlineNodeInput
 } from '@shared/ipc-schema'
 import {
   IPC_CHANNELS,
@@ -63,7 +69,19 @@ const api = {
   },
   outline: {
     get: (projectId: string) => invoke<OutlineNode[]>(IPC_CHANNELS.outline.get, projectId),
-    generate: (projectId: string) => invoke<void>(IPC_CHANNELS.outline.generate, projectId)
+    generate: (projectId: string) => invoke<void>(IPC_CHANNELS.outline.generate, projectId),
+    create: (input: CreateOutlineNodeInput) => invoke<OutlineNode>(IPC_CHANNELS.outline.create, input),
+    save: (input: SaveOutlineNodeInput) => invoke<OutlineNode>(IPC_CHANNELS.outline.save, input),
+    remove: (id: string) => invoke<void>(IPC_CHANNELS.outline.remove, id),
+    reorder: (input: ReorderOutlineInput) => invoke<void>(IPC_CHANNELS.outline.reorder, input),
+    createChapter: (input: OutlineCreateChapterInput) =>
+      invoke<string>(IPC_CHANNELS.outline.createChapter, input)
+  },
+  world: {
+    get: (projectId: string) => invoke<WorldSection[]>(IPC_CHANNELS.world.get, projectId)
+  },
+  character: {
+    list: (projectId: string) => invoke<Character[]>(IPC_CHANNELS.character.list, projectId)
   },
   pipeline: {
     run: (input: PipelineRunInput) => invoke<void>(IPC_CHANNELS.pipeline.run, input),

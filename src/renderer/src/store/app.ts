@@ -1,14 +1,26 @@
 import { create } from 'zustand'
 
-// 应用级视图：首页 / 章节 / 大纲 / 一键托管 / 设置
-export type AppView = 'home' | 'chapters' | 'outline' | 'pipeline' | 'settings'
+// 应用级视图：首页 / 世界观 / 角色 / 章节 / 大纲 / 一键托管 / 设置
+export type AppView =
+  | 'home'
+  | 'world'
+  | 'characters'
+  | 'chapters'
+  | 'outline'
+  | 'pipeline'
+  | 'settings'
 
 interface AppState {
   view: AppView
   projectId: string | null
   projectName: string
+  /** 跨视图跳转时待打开的章节 id（如大纲页「前往章节」），由章节工作区消费后清空 */
+  pendingChapterId: string | null
   setView: (view: AppView) => void
   openProject: (id: string, name: string) => void
+  /** 跳转到「创作」并指定要打开的章节 */
+  openChapter: (id: string) => void
+  clearPendingChapter: () => void
   goHome: () => void
 }
 
@@ -17,7 +29,11 @@ export const useAppStore = create<AppState>((set) => ({
   view: 'home',
   projectId: null,
   projectName: '',
+  pendingChapterId: null,
   setView: (view) => set({ view }),
-  openProject: (id, name) => set({ projectId: id, projectName: name, view: 'chapters' }),
-  goHome: () => set({ projectId: null, projectName: '', view: 'home' })
+  openProject: (id, name) =>
+    set({ projectId: id, projectName: name, view: 'chapters', pendingChapterId: null }),
+  openChapter: (id) => set({ view: 'chapters', pendingChapterId: id }),
+  clearPendingChapter: () => set({ pendingChapterId: null }),
+  goHome: () => set({ projectId: null, projectName: '', view: 'home', pendingChapterId: null })
 }))

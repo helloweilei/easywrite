@@ -53,6 +53,8 @@ export interface OutlineNode {
   /** 细纲内容：核心事件 / 冲突 / 结尾钩子 */
   content: string
   order: number
+  /** 关联章节 id；由「生成章节」或流水线建立，正文生成时据此精确取用细纲，避免标题匹配失联 */
+  chapterId: string | null
 }
 
 // ---------------- 世界观 / 角色 ----------------

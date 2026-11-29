@@ -1,15 +1,22 @@
 import { useEffect, useState } from 'react'
 import { BookOpen, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@renderer/components/ui/button'
+import { PageShell } from '@renderer/components/ui/page-shell'
+import { ConfirmDialog } from '@renderer/components/ui/confirm-dialog'
+import { Pagination } from '@renderer/components/ui/pagination'
+import { usePagination } from '@renderer/lib/use-pagination'
 import { useProjectStore } from '@renderer/store/project'
 import { useAppStore } from '@renderer/store/app'
 import { CreateProjectModal } from './CreateProjectModal'
+import type { ProjectSummary } from '@shared/types'
 
-/** 首页工作台：项目卡片列表 + 新建入口 */
+/** 首页工作台：项目卡片列表 + 新建入口（超 10 个自动分页） */
 export function ProjectHome() {
   const { projects, loading, error, load, remove } = useProjectStore()
   const openProject = useAppStore((s) => s.openProject)
   const [creating, setCreating] = useState(false)
+  const [deleting, setDeleting] = useState<ProjectSummary | null>(null)
+  const { page, pageCount, pageItems, setPage } = usePagination(projects)
 
   useEffect(() => {
     void load()
@@ -19,19 +26,16 @@ export function ProjectHome() {
   }, [load])
 
   return (
-    <div className="mx-auto max-w-4xl px-8 py-10">
-      <div className="mb-8 text-center">
-        <h2 className="text-2xl font-semibold">开始你的下一部作品</h2>
-        <p className="mt-2 text-sm text-muted-foreground">从一个想法开始，或继续未完成的创作。</p>
-      </div>
-
-      <div className="mb-6 flex items-center justify-between">
-        <h3 className="text-sm font-medium text-muted-foreground">全部作品（{projects.length}）</h3>
+    <PageShell
+      title="全部作品"
+      description="从一个想法开始，或继续未完成的创作。"
+      contentClassName="max-w-5xl"
+      actions={
         <Button onClick={() => setCreating(true)}>
           <Plus size={16} /> 新建作品
         </Button>
-      </div>
-
+      }
+    >
       {error && <p className="mb-4 text-sm text-destructive">{error}</p>}
 
       {loading && projects.length === 0 ? (
@@ -42,36 +46,49 @@ export function ProjectHome() {
           <p className="text-sm">还没有作品，点击「新建作品」开始</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {projects.map((project) => (
-            <div
-              key={project.id}
-              onClick={() => openProject(project.id, project.name)}
-              className="group relative cursor-pointer rounded-xl border border-border bg-card p-4 text-card-foreground transition-colors hover:border-ring"
-            >
-              <h4 className="truncate font-medium">{project.name}</h4>
-              <p className="mt-2 line-clamp-3 min-h-12 text-sm text-muted-foreground">
-                {project.synopsis || '暂无简介'}
-              </p>
-              <p className="mt-3 text-xs text-muted-foreground">
-                更新于 {new Date(project.updatedAt).toLocaleDateString()}
-              </p>
-              <button
-                title="删除作品"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  if (confirm(`确定删除《${project.name}》吗？`)) void remove(project.id)
-                }}
-                className="absolute right-3 top-3 hidden h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive group-hover:flex"
+        <>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {pageItems.map((project) => (
+              <div
+                key={project.id}
+                onClick={() => openProject(project.id, project.name)}
+                className="group relative cursor-pointer rounded-xl border border-border bg-card p-4 text-card-foreground shadow-sm transition-all hover:-translate-y-0.5 hover:border-ring hover:shadow-md"
               >
-                <Trash2 size={14} />
-              </button>
-            </div>
-          ))}
-        </div>
+                <h4 className="truncate pr-8 font-medium">{project.name}</h4>
+                <p className="mt-2 line-clamp-3 min-h-12 text-sm text-muted-foreground">
+                  {project.synopsis || '暂无简介'}
+                </p>
+                <p className="mt-3 text-xs text-muted-foreground">
+                  更新于 {new Date(project.updatedAt).toLocaleDateString()}
+                </p>
+                <button
+                  title="删除作品"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setDeleting(project)
+                  }}
+                  className="absolute right-3 top-3 hidden h-7 w-7 items-center justify-center rounded-md text-destructive/80 hover:bg-destructive/10 hover:text-destructive group-hover:flex"
+                >
+                  <Trash2 size={14} />
+                </button>
+              </div>
+            ))}
+          </div>
+          <Pagination page={page} pageCount={pageCount} onPageChange={setPage} className="mt-8" />
+        </>
       )}
 
       <CreateProjectModal open={creating} onClose={() => setCreating(false)} />
-    </div>
+
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(v) => !v && setDeleting(null)}
+        title={`删除《${deleting?.name ?? ''}》`}
+        description="删除后该作品的世界观、角色、大纲与全部章节正文将一并移除，且无法恢复。"
+        confirmText="删除作品"
+        destructive
+        onConfirm={() => deleting && void remove(deleting.id)}
+      />
+    </PageShell>
   )
 }

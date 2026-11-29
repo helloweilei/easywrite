@@ -1,4 +1,4 @@
-import { BookOpen, Folder, ListTree, Moon, Settings, Sparkles, Sun } from 'lucide-react'
+import { BookOpen, Folder, Globe, ListTree, Moon, Settings, Sparkles, Sun, Users } from 'lucide-react'
 import { useThemeStore } from '@renderer/store/theme'
 import { useAppStore, type AppView } from '@renderer/store/app'
 import { Logo } from '@renderer/components/brand/Logo'
@@ -7,7 +7,7 @@ import { cn } from '@renderer/lib/utils'
 const iconButton =
   'flex h-10 w-10 items-center justify-center rounded-lg transition-colors'
 
-/** 左侧主导航：项目 / 创作 / 大纲 / 托管 + 底部主题与设置 */
+/** 左侧主导航：项目 / 世界观 / 角色 / 大纲 / 创作 / 托管 + 底部主题与设置 */
 export function Sidebar() {
   const { theme, toggle } = useThemeStore()
   const view = useAppStore((s) => s.view)
@@ -18,8 +18,10 @@ export function Sidebar() {
   // 项目内视图在未打开项目时禁用
   const items: { key: AppView; label: string; icon: typeof Folder; disabled?: boolean }[] = [
     { key: 'home', label: '项目', icon: Folder },
-    { key: 'chapters', label: '创作', icon: BookOpen, disabled: !projectId },
+    { key: 'world', label: '世界观', icon: Globe, disabled: !projectId },
+    { key: 'characters', label: '角色', icon: Users, disabled: !projectId },
     { key: 'outline', label: '大纲', icon: ListTree, disabled: !projectId },
+    { key: 'chapters', label: '创作', icon: BookOpen, disabled: !projectId },
     { key: 'pipeline', label: '托管', icon: Sparkles, disabled: !projectId }
   ]
 

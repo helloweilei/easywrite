@@ -41,7 +41,11 @@ function buildContext(projectId: string, chapterId: string): ChapterContext {
     .join('\n')
   const outline = outlineRepo.getOutline(projectId)
   const chapter = chapterRepo.getChapter(chapterId)
-  const chapterOutline = outline.find((o) => o.title === chapter.title)?.content ?? ''
+  // 优先按 chapter_id 精确关联；旧数据未关联时回退标题匹配
+  const chapterOutline =
+    outline.find((o) => o.chapterId === chapterId)?.content ??
+    outline.find((o) => o.title === chapter.title)?.content ??
+    ''
 
   // 前情提要：拼接本章之前各章摘要（滚动摘要的简化版）
   const prevSummary = chapterRepo
@@ -131,4 +135,27 @@ export async function rewriteChapter(
     const content = hasSelection ? chapter.content.replace(selection as string, full) : full
     chapterRepo.saveChapter({ id: chapterId, content, summary: summarize(content) })
   })
+}
+
+/**
+ * 从大纲节点创建（或复用）对应章节并建立关联：
+ * 只创建空白章节，不在此处自动生成正文——生成统一在章节编辑器中由用户显式触发，
+ * 避免「大纲一点即生成」这类无确认的隐式修改。返回章节 id 供前端跳转定位。
+ */
+export async function createChapterFromOutline(
+  projectId: string,
+  nodeId: string
+): Promise<string> {
+  const node = outlineRepo.getOutlineNode(nodeId)
+  if (node.projectId !== projectId) throw new Error('大纲节点不属于当前项目')
+
+  let chapterId = node.chapterId
+  if (!chapterId) {
+    const chapter = chapterRepo.createChapter({ projectId, title: node.title })
+    chapterId = chapter.id
+    outlineRepo.linkChapter(nodeId, chapterId)
+    broadcast(IPC_EVENTS.outlineChanged, { projectId })
+  }
+
+  return chapterId
 }

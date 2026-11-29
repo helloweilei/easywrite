@@ -5,22 +5,29 @@ import * as projectRepo from '../db/project.repo'
 import * as chapterRepo from '../db/chapter.repo'
 import * as outlineRepo from '../db/outline.repo'
 import * as modelRepo from '../db/model.repo'
+import * as contentRepo from '../db/content.repo'
 import {
   chapterActionSchema,
   chapterIdSchema,
   createChapterSchema,
+  createOutlineNodeSchema,
   createProjectSchema,
   modelIdSchema,
+  outlineCreateChapterSchema,
+  outlineNodeIdSchema,
   pipelineRunSchema,
   projectIdSchema,
+  reorderOutlineSchema,
   rewriteSchema,
   saveChapterSchema,
-  saveModelSchema
+  saveModelSchema,
+  saveOutlineNodeSchema
 } from '@shared/ipc-schema'
 import { IPC_CHANNELS, IPC_EVENTS, type IpcChannel } from '@shared/ipc-channels'
 import { toUserMessage } from '../utils/errors'
 import {
   continueChapter,
+  createChapterFromOutline,
   generateChapter,
   rewriteChapter,
   stopGeneration
@@ -102,6 +109,34 @@ export function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.outline.generate, projectIdSchema, async (projectId) => {
     await generateOutlineOnly(projectId)
   })
+  handle(IPC_CHANNELS.outline.create, createOutlineNodeSchema, (input) => {
+    const node = outlineRepo.createOutlineNode(input)
+    broadcast(IPC_EVENTS.outlineChanged, { projectId: input.projectId })
+    return node
+  })
+  handle(IPC_CHANNELS.outline.save, saveOutlineNodeSchema, (input) => {
+    const node = outlineRepo.saveOutlineNode(input)
+    broadcast(IPC_EVENTS.outlineChanged, { projectId: node.projectId })
+    return node
+  })
+  handle(IPC_CHANNELS.outline.remove, outlineNodeIdSchema, (id) => {
+    const node = outlineRepo.getOutlineNode(id)
+    outlineRepo.deleteOutlineNode(id)
+    broadcast(IPC_EVENTS.outlineChanged, { projectId: node.projectId })
+  })
+  handle(IPC_CHANNELS.outline.reorder, reorderOutlineSchema, ({ projectId, orderedIds }) => {
+    outlineRepo.reorderOutline(projectId, orderedIds)
+    broadcast(IPC_EVENTS.outlineChanged, { projectId })
+  })
+  handle(IPC_CHANNELS.outline.createChapter, outlineCreateChapterSchema, ({ projectId, nodeId }) =>
+    createChapterFromOutline(projectId, nodeId)
+  )
+
+  // ---------- 世界观 / 角色（只读查看，生成由流水线负责） ----------
+  handle(IPC_CHANNELS.world.get, projectIdSchema, (projectId) => contentRepo.getWorld(projectId))
+  handle(IPC_CHANNELS.character.list, projectIdSchema, (projectId) =>
+    contentRepo.getCharacters(projectId)
+  )
 
   // ---------- 一键托管流水线 ----------
   handle(IPC_CHANNELS.pipeline.run, pipelineRunSchema, ({ projectId, idea }) => {
