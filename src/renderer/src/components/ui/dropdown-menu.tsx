@@ -2,7 +2,7 @@ import { forwardRef, type ComponentPropsWithoutRef, type ElementRef } from 'reac
 import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu'
 import { cn } from '@renderer/lib/utils'
 
-// 基于 Radix DropdownMenu 的 shadcn 风格封装，用于「最多两个按钮、其余折叠」的操作收纳。
+// 基于 Radix DropdownMenu 的 shadcn 风格封装。
 // 内容经 Portal 渲染到 body，前景/背景由 body 语义令牌保证。
 
 export const DropdownMenu = DropdownMenuPrimitive.Root

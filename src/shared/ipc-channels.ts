@@ -37,10 +37,16 @@ export const IPC_CHANNELS = {
     createChapter: 'outline:createChapter'
   },
   world: {
-    get: 'world:get'
+    get: 'world:get',
+    create: 'world:create',
+    save: 'world:save',
+    remove: 'world:remove'
   },
   character: {
-    list: 'character:list'
+    list: 'character:list',
+    create: 'character:create',
+    save: 'character:save',
+    remove: 'character:remove'
   },
   pipeline: {
     run: 'pipeline:run',
@@ -56,6 +62,8 @@ export const IPC_EVENTS = {
   chapterError: 'chapter:error',
   chapterChanged: 'chapter:changed',
   outlineChanged: 'outline:changed',
+  worldChanged: 'world:changed',
+  charactersChanged: 'characters:changed',
   pipelineProgress: 'pipeline:progress',
   pipelineDone: 'pipeline:done',
   pipelineError: 'pipeline:error'

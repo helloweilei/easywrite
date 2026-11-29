@@ -109,3 +109,41 @@ export const pipelineRunSchema = z.object({
 })
 
 export type PipelineRunInput = z.infer<typeof pipelineRunSchema>
+
+// ---------------- 世界观 / 角色 CRUD ----------------
+
+export const createWorldSectionSchema = z.object({
+  projectId: projectIdSchema,
+  title: z.string().trim().min(1, '标题不能为空'),
+  content: z.string().optional()
+})
+
+export type CreateWorldSectionInput = z.infer<typeof createWorldSectionSchema>
+
+export const saveWorldSectionSchema = z.object({
+  id: z.string().uuid(),
+  title: z.string().trim().min(1).optional(),
+  content: z.string().optional()
+})
+
+export type SaveWorldSectionInput = z.infer<typeof saveWorldSectionSchema>
+
+export const worldSectionIdSchema = z.string().uuid()
+
+export const createCharacterSchema = z.object({
+  projectId: projectIdSchema,
+  name: z.string().trim().min(1, '角色名不能为空'),
+  profile: z.string().optional()
+})
+
+export type CreateCharacterInput = z.infer<typeof createCharacterSchema>
+
+export const saveCharacterSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string().trim().min(1).optional(),
+  profile: z.string().optional()
+})
+
+export type SaveCharacterInput = z.infer<typeof saveCharacterSchema>
+
+export const characterIdSchema = z.string().uuid()

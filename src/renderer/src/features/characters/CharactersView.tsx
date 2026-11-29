@@ -1,55 +1,120 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { Plus } from 'lucide-react'
+import { Button } from '@renderer/components/ui/button'
 import { PageShell } from '@renderer/components/ui/page-shell'
-import { Pagination } from '@renderer/components/ui/pagination'
+import { ConfirmDialog } from '@renderer/components/ui/confirm-dialog'
+import { Pagination, PAGE_SIZE } from '@renderer/components/ui/pagination'
+import { EditableCard } from '@renderer/components/ui/editable-card'
 import { usePagination } from '@renderer/lib/use-pagination'
 import { useAppStore } from '@renderer/store/app'
 import { unwrap } from '@renderer/lib/ipc'
+import { IPC_EVENTS } from '@shared/ipc-channels'
 import type { Character } from '@shared/types'
 
-/** 角色视图：只读展示已生成的主要角色与人设（超 10 个分页），生成由「一键托管」负责 */
+/** 角色视图：角色卡增删改查（默认只读，显式编辑 + 保存，删除二次确认） */
 export function CharactersView() {
   const projectId = useAppStore((s) => s.projectId)
   const [characters, setCharacters] = useState<Character[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState<Character | null>(null)
   const { page, pageCount, pageItems, setPage } = usePagination(characters)
 
-  useEffect(() => {
+  const load = useCallback(async () => {
     if (!projectId) return
-    void (async () => {
-      try {
-        setCharacters(unwrap(await window.api.character.list(projectId)))
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err))
-      }
-    })()
+    try {
+      setCharacters(unwrap(await window.api.character.list(projectId)))
+      // 刷新成功说明此前错误（如网络/DB 瞬时失败）已恢复，清除过期提示
+      setError(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
   }, [projectId])
+
+  useEffect(() => {
+    void load()
+    // 流水线生成或它处修改会广播角色变更
+    const off = window.api.events.on(IPC_EVENTS.charactersChanged, () => void load())
+    return off
+  }, [load])
+
+  const addCharacter = async () => {
+    if (!projectId) return
+    setError(null)
+    try {
+      const created = unwrap(await window.api.character.create({ projectId, name: '新角色' }))
+      const next = [...characters, created]
+      setCharacters(next)
+      setPage(Math.ceil(next.length / PAGE_SIZE))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const saveCharacter = async (id: string, name: string, profile: string): Promise<boolean> => {
+    const trimmed = name.trim()
+    if (!trimmed) return false
+    try {
+      const updated = unwrap(await window.api.character.save({ id, name: trimmed, profile }))
+      setCharacters((prev) => prev.map((c) => (c.id === id ? updated : c)))
+      return true
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+      return false
+    }
+  }
+
+  const removeCharacter = async (id: string) => {
+    try {
+      unwrap(await window.api.character.remove(id))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
 
   return (
     <PageShell
       title="角色设定"
-      description="运行「一键托管」后，AI 生成的主要角色会展示在这里。"
+      description="维护主要角色卡（姓名、人设、背景等），可增删改查。"
+      actions={
+        <Button onClick={() => void addCharacter()}>
+          <Plus size={16} /> 新增角色
+        </Button>
+      }
     >
       {error && <p className="mb-4 text-sm text-destructive">{error}</p>}
 
       {characters.length === 0 ? (
         <p className="rounded-xl border border-dashed border-border py-16 text-center text-sm text-muted-foreground">
-          还没有角色设定。到「托管」运行一键托管，让 AI 自动生成。
+          还没有角色设定。点击「新增角色」手动添加，或运行「一键托管」由 AI 生成。
         </p>
       ) : (
         <>
           <div className="grid gap-3 sm:grid-cols-2">
             {pageItems.map((character) => (
-              <section key={character.id} className="rounded-lg border border-border bg-card p-5 shadow-sm">
-                <h3 className="font-medium">{character.name}</h3>
-                <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-muted-foreground">
-                  {character.profile}
-                </p>
-              </section>
+              <EditableCard
+                key={character.id}
+                title={character.name}
+                content={character.profile}
+                titlePlaceholder="角色名"
+                contentPlaceholder="角色人设：外貌、性格、背景、目标…"
+                onSave={(name, profile) => saveCharacter(character.id, name, profile)}
+                onDelete={() => setDeleting(character)}
+              />
             ))}
           </div>
           <Pagination page={page} pageCount={pageCount} onPageChange={setPage} className="mt-6" />
         </>
       )}
+
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(v) => !v && setDeleting(null)}
+        title={`删除「${deleting?.name ?? ''}」`}
+        description="该角色卡将被永久删除，且无法恢复。"
+        confirmText="删除角色"
+        destructive
+        onConfirm={() => deleting && void removeCharacter(deleting.id)}
+      />
     </PageShell>
   )
 }

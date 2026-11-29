@@ -12,15 +12,19 @@ import type {
 } from '@shared/types'
 import type {
   CreateChapterInput,
+  CreateCharacterInput,
   CreateOutlineNodeInput,
   CreateProjectInput,
+  CreateWorldSectionInput,
   OutlineCreateChapterInput,
   PipelineRunInput,
   ReorderOutlineInput,
   RewriteInput,
   SaveChapterInput,
+  SaveCharacterInput,
   SaveModelInput,
-  SaveOutlineNodeInput
+  SaveOutlineNodeInput,
+  SaveWorldSectionInput
 } from '@shared/ipc-schema'
 import {
   IPC_CHANNELS,
@@ -78,10 +82,17 @@ const api = {
       invoke<string>(IPC_CHANNELS.outline.createChapter, input)
   },
   world: {
-    get: (projectId: string) => invoke<WorldSection[]>(IPC_CHANNELS.world.get, projectId)
+    get: (projectId: string) => invoke<WorldSection[]>(IPC_CHANNELS.world.get, projectId),
+    create: (input: CreateWorldSectionInput) =>
+      invoke<WorldSection>(IPC_CHANNELS.world.create, input),
+    save: (input: SaveWorldSectionInput) => invoke<WorldSection>(IPC_CHANNELS.world.save, input),
+    remove: (id: string) => invoke<void>(IPC_CHANNELS.world.remove, id)
   },
   character: {
-    list: (projectId: string) => invoke<Character[]>(IPC_CHANNELS.character.list, projectId)
+    list: (projectId: string) => invoke<Character[]>(IPC_CHANNELS.character.list, projectId),
+    create: (input: CreateCharacterInput) => invoke<Character>(IPC_CHANNELS.character.create, input),
+    save: (input: SaveCharacterInput) => invoke<Character>(IPC_CHANNELS.character.save, input),
+    remove: (id: string) => invoke<void>(IPC_CHANNELS.character.remove, id)
   },
   pipeline: {
     run: (input: PipelineRunInput) => invoke<void>(IPC_CHANNELS.pipeline.run, input),

@@ -9,9 +9,12 @@ import * as contentRepo from '../db/content.repo'
 import {
   chapterActionSchema,
   chapterIdSchema,
+  characterIdSchema,
   createChapterSchema,
+  createCharacterSchema,
   createOutlineNodeSchema,
   createProjectSchema,
+  createWorldSectionSchema,
   modelIdSchema,
   outlineCreateChapterSchema,
   outlineNodeIdSchema,
@@ -20,8 +23,11 @@ import {
   reorderOutlineSchema,
   rewriteSchema,
   saveChapterSchema,
+  saveCharacterSchema,
   saveModelSchema,
-  saveOutlineNodeSchema
+  saveOutlineNodeSchema,
+  saveWorldSectionSchema,
+  worldSectionIdSchema
 } from '@shared/ipc-schema'
 import { IPC_CHANNELS, IPC_EVENTS, type IpcChannel } from '@shared/ipc-channels'
 import { toUserMessage } from '../utils/errors'
@@ -132,11 +138,43 @@ export function registerIpcHandlers(): void {
     createChapterFromOutline(projectId, nodeId)
   )
 
-  // ---------- 世界观 / 角色（只读查看，生成由流水线负责） ----------
+  // ---------- 世界观 ----------
   handle(IPC_CHANNELS.world.get, projectIdSchema, (projectId) => contentRepo.getWorld(projectId))
+  handle(IPC_CHANNELS.world.create, createWorldSectionSchema, (input) => {
+    const section = contentRepo.createWorldSection(input)
+    broadcast(IPC_EVENTS.worldChanged, { projectId: input.projectId })
+    return section
+  })
+  handle(IPC_CHANNELS.world.save, saveWorldSectionSchema, (input) => {
+    const section = contentRepo.saveWorldSection(input)
+    broadcast(IPC_EVENTS.worldChanged, { projectId: section.projectId })
+    return section
+  })
+  handle(IPC_CHANNELS.world.remove, worldSectionIdSchema, (id) => {
+    const section = contentRepo.getWorldSection(id)
+    contentRepo.deleteWorldSection(id)
+    broadcast(IPC_EVENTS.worldChanged, { projectId: section.projectId })
+  })
+
+  // ---------- 角色 ----------
   handle(IPC_CHANNELS.character.list, projectIdSchema, (projectId) =>
     contentRepo.getCharacters(projectId)
   )
+  handle(IPC_CHANNELS.character.create, createCharacterSchema, (input) => {
+    const character = contentRepo.createCharacter(input)
+    broadcast(IPC_EVENTS.charactersChanged, { projectId: input.projectId })
+    return character
+  })
+  handle(IPC_CHANNELS.character.save, saveCharacterSchema, (input) => {
+    const character = contentRepo.saveCharacter(input)
+    broadcast(IPC_EVENTS.charactersChanged, { projectId: character.projectId })
+    return character
+  })
+  handle(IPC_CHANNELS.character.remove, characterIdSchema, (id) => {
+    const character = contentRepo.getCharacter(id)
+    contentRepo.deleteCharacter(id)
+    broadcast(IPC_EVENTS.charactersChanged, { projectId: character.projectId })
+  })
 
   // ---------- 一键托管流水线 ----------
   handle(IPC_CHANNELS.pipeline.run, pipelineRunSchema, ({ projectId, idea }) => {

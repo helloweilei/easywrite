@@ -53,6 +53,7 @@ export async function runPipeline(projectId: string, idea: string): Promise<void
     })
     const world = extractJSON<{ sections: { title: string; content: string }[] }>(worldText)
     contentRepo.replaceWorld(projectId, world.sections)
+    broadcast(IPC_EVENTS.worldChanged, { projectId })
 
     // 2. 角色
     progress(projectId, 'characters', '正在生成主要角色…', 1, 4)
@@ -63,6 +64,7 @@ export async function runPipeline(projectId: string, idea: string): Promise<void
     })
     const chars = extractJSON<{ characters: { name: string; profile: string }[] }>(charText)
     contentRepo.replaceCharacters(projectId, chars.characters)
+    broadcast(IPC_EVENTS.charactersChanged, { projectId })
 
     // 3. 大纲
     progress(projectId, 'outline', '正在规划章节大纲…', 2, 4)

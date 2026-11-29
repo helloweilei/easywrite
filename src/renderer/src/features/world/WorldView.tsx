@@ -1,55 +1,121 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { Plus } from 'lucide-react'
+import { Button } from '@renderer/components/ui/button'
 import { PageShell } from '@renderer/components/ui/page-shell'
-import { Pagination } from '@renderer/components/ui/pagination'
+import { ConfirmDialog } from '@renderer/components/ui/confirm-dialog'
+import { Pagination, PAGE_SIZE } from '@renderer/components/ui/pagination'
+import { EditableCard } from '@renderer/components/ui/editable-card'
 import { usePagination } from '@renderer/lib/use-pagination'
 import { useAppStore } from '@renderer/store/app'
 import { unwrap } from '@renderer/lib/ipc'
+import { IPC_EVENTS } from '@shared/ipc-channels'
 import type { WorldSection } from '@shared/types'
 
-/** 世界观视图：只读展示已生成的世界设定分节（超 10 条分页），生成由「一键托管」负责 */
+/** 世界观视图：分节增删改查（默认只读，显式编辑 + 保存，删除二次确认） */
 export function WorldView() {
   const projectId = useAppStore((s) => s.projectId)
   const [sections, setSections] = useState<WorldSection[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState<WorldSection | null>(null)
   const { page, pageCount, pageItems, setPage } = usePagination(sections)
 
-  useEffect(() => {
+  const load = useCallback(async () => {
     if (!projectId) return
-    void (async () => {
-      try {
-        setSections(unwrap(await window.api.world.get(projectId)))
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err))
-      }
-    })()
+    try {
+      setSections(unwrap(await window.api.world.get(projectId)))
+      // 刷新成功说明此前错误（如网络/DB 瞬时失败）已恢复，清除过期提示
+      setError(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
   }, [projectId])
+
+  useEffect(() => {
+    void load()
+    // 流水线生成或它处修改会广播世界观变更
+    const off = window.api.events.on(IPC_EVENTS.worldChanged, () => void load())
+    return off
+  }, [load])
+
+  const addSection = async () => {
+    if (!projectId) return
+    setError(null)
+    try {
+      const created = unwrap(await window.api.world.create({ projectId, title: '新设定' }))
+      const next = [...sections, created]
+      setSections(next)
+      // 新增项在最后一页，翻到该页便于查看
+      setPage(Math.ceil(next.length / PAGE_SIZE))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const saveSection = async (id: string, title: string, content: string): Promise<boolean> => {
+    const trimmed = title.trim()
+    if (!trimmed) return false
+    try {
+      const updated = unwrap(await window.api.world.save({ id, title: trimmed, content }))
+      setSections((prev) => prev.map((s) => (s.id === id ? updated : s)))
+      return true
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+      return false
+    }
+  }
+
+  const removeSection = async (id: string) => {
+    try {
+      unwrap(await window.api.world.remove(id))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
 
   return (
     <PageShell
       title="世界观设定"
-      description="运行「一键托管」后，AI 生成的世界观会按分节展示在这里。"
+      description="维护世界观分节（地理、势力、力量体系等），可增删改查。"
+      actions={
+        <Button onClick={() => void addSection()}>
+          <Plus size={16} /> 新增设定
+        </Button>
+      }
     >
       {error && <p className="mb-4 text-sm text-destructive">{error}</p>}
 
       {sections.length === 0 ? (
         <p className="rounded-xl border border-dashed border-border py-16 text-center text-sm text-muted-foreground">
-          还没有世界观设定。到「托管」运行一键托管，让 AI 自动生成。
+          还没有世界观设定。点击「新增设定」手动添加，或运行「一键托管」由 AI 生成。
         </p>
       ) : (
         <>
           <div className="flex flex-col gap-3">
             {pageItems.map((section) => (
-              <section key={section.id} className="rounded-lg border border-border bg-card p-5 shadow-sm">
-                <h3 className="font-medium">{section.title}</h3>
-                <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-muted-foreground">
-                  {section.content}
-                </p>
-              </section>
+              <EditableCard
+                key={section.id}
+                title={section.title}
+                content={section.content}
+                titlePlaceholder="设定分节标题，如：地理、力量体系"
+                contentPlaceholder="详细设定内容…"
+                onSave={(title, content) => saveSection(section.id, title, content)}
+                onDelete={() => setDeleting(section)}
+              />
             ))}
           </div>
           <Pagination page={page} pageCount={pageCount} onPageChange={setPage} className="mt-6" />
         </>
       )}
+
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(v) => !v && setDeleting(null)}
+        title={`删除「${deleting?.title ?? ''}」`}
+        description="该世界观条目将被永久删除，且无法恢复。"
+        confirmText="删除条目"
+        destructive
+        onConfirm={() => deleting && void removeSection(deleting.id)}
+      />
     </PageShell>
   )
 }
