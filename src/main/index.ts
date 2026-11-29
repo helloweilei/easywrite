@@ -4,6 +4,14 @@ import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { registerIpcHandlers } from './ipc'
 import { closeDatabase } from './db'
 
+/**
+ * 是否在启动时自动打开 DevTools，默认关闭。
+ * 打开瞬间 DevTools 前端会向渲染进程请求 Autofill 域命令（Electron 未实现该域），
+ * 终端因此打印 `Autofill.enable / setAddresses ... -32601` 两条 ERROR——纯噪音，不影响运行，
+ * 但每次启动都会出现。需要调试时按 F12 打开，或设 ELECTRON_DEVTOOLS=1 让启动即打开。
+ */
+const devToolsAutoOpen = is.dev && process.env['ELECTRON_DEVTOOLS'] === '1'
+
 /** 创建主窗口：统一窗口尺寸、安全偏好与开发/生产加载策略 */
 function createWindow(): void {
   const mainWindow = new BrowserWindow({
@@ -23,7 +31,11 @@ function createWindow(): void {
     }
   })
 
-  mainWindow.on('ready-to-show', () => mainWindow.show())
+  mainWindow.on('ready-to-show', () => {
+    mainWindow.show()
+    // detach 模式独立成窗，不挤压写作区
+    if (devToolsAutoOpen) mainWindow.webContents.openDevTools({ mode: 'detach' })
+  })
 
   // 外部链接交给系统浏览器，避免应用内跳转到不可信页面
   mainWindow.webContents.setWindowOpenHandler((details) => {

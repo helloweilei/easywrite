@@ -126,6 +126,27 @@ export function buildOutlineMessages(idea: string, world: string, characters: st
   ]
 }
 
+/** 为新章节规划标题与细纲（JSON）：新建章节时同步生成大纲用 */
+export function buildChapterPlanMessages(input: {
+  idea: string
+  world: string
+  characters: string
+  existingChapters: string
+  /** 用户已指定的标题；空串表示交给 AI 拟定 */
+  titleHint: string
+}): ChatMessage[] {
+  const titleInstruction = input.titleHint
+    ? `本章标题已定为「${input.titleHint}」，请围绕它规划。`
+    : '请自行拟定本章标题。'
+  return [
+    { role: 'system', content: '你是小说大纲规划专家，只输出 JSON，不要任何多余文字。' },
+    {
+      role: 'user',
+      content: `基于以下信息，为这本书规划下一章。\n创意：「${input.idea}」\n世界观：${input.world}\n角色：${input.characters}\n已有章节：\n${input.existingChapters}\n\n${titleInstruction}\n\n输出 JSON：{"title":"章节标题","outline":"本章细纲"}，细纲说明核心事件、冲突与结尾钩子（80-150 字），须承接已有章节、不重复已写过的事件。`
+    }
+  ]
+}
+
 // ---------------- 单条扩写（阶段 2：设定精细打磨） ----------------
 
 /** 世界观单条扩写：基于项目设定上下文，就地深化某一条设定 */

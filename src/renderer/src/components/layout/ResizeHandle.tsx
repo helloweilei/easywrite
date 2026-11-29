@@ -41,7 +41,7 @@ export function ResizeHandle({ onDrag }: ResizeHandleProps) {
       title="拖动调节宽度"
       onMouseDown={handleMouseDown}
       className={cn(
-        'w-[2px] shrink-0 cursor-col-resize self-stretch transition-colors',
+        'w-[2px] h-full absolute top-0 left-0 shrink-0 cursor-col-resize self-stretch transition-colors',
         dragging ? 'bg-ring' : 'bg-transparent hover:bg-border'
       )}
     />

@@ -11,6 +11,7 @@ import {
   chapterIdSchema,
   characterIdSchema,
   createChapterSchema,
+  createChapterWithOutlineSchema,
   createCharacterSchema,
   createOutlineNodeSchema,
   createProjectSchema,
@@ -52,6 +53,7 @@ import {
   stopGeneration
 } from '../services/generation'
 import { generateOutlineOnly, runPipeline, stopPipeline } from '../pipeline/auto'
+import { createChapterWithOutline } from '../services/chapter-plan'
 import { testConnection } from '../llm/client'
 import { expandCharacter, expandWorldSection } from '../services/expand'
 import { getContextPreview } from '../services/context'
@@ -110,6 +112,10 @@ export function registerIpcHandlers(): void {
     broadcast(IPC_EVENTS.chapterChanged, { chapterId: chapter.id })
     return chapter
   })
+  // 新建章节并可同步生成大纲（AI 一键生成的第一步）：建章与细纲一起落库
+  handle(IPC_CHANNELS.chapter.createWithOutline, createChapterWithOutlineSchema, ({ projectId, title }) =>
+    createChapterWithOutline(projectId, title)
+  )
   handle(IPC_CHANNELS.chapter.save, saveChapterSchema, (input) => chapterRepo.saveChapter(input))
   handle(IPC_CHANNELS.chapter.remove, chapterIdSchema, (id) => {
     chapterRepo.deleteChapter(id)
@@ -123,8 +129,8 @@ export function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.chapter.continue, chapterActionSchema, ({ projectId, chapterId, options }) => {
     void continueChapter(projectId, chapterId, options).catch(() => {})
   })
-  handle(IPC_CHANNELS.chapter.rewrite, rewriteSchema, ({ projectId, chapterId, instruction, selection, options }) => {
-    void rewriteChapter(projectId, chapterId, instruction, selection, options).catch(() => {})
+  handle(IPC_CHANNELS.chapter.rewrite, rewriteSchema, ({ projectId, chapterId, instruction, selectionRange, options }) => {
+    void rewriteChapter(projectId, chapterId, instruction, options, selectionRange).catch(() => {})
   })
   handle(IPC_CHANNELS.chapter.stop, chapterIdSchema, (chapterId) => stopGeneration(chapterId))
 

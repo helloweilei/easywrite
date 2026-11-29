@@ -20,6 +20,7 @@ export const IPC_CHANNELS = {
     list: 'chapter:list',
     get: 'chapter:get',
     create: 'chapter:create',
+    createWithOutline: 'chapter:createWithOutline',
     save: 'chapter:save',
     remove: 'chapter:delete',
     generate: 'chapter:generate',

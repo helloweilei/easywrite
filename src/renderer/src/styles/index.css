@@ -86,6 +86,23 @@
     letter-spacing: 0.01em;
   }
 
+  /* 文本选区：统一走 primary 语义令牌，亮/暗主题都保持可读对比；
+     浏览器默认的亮蓝色在深色主题下与背景冲突，故选中的背景与文字色都显式指定 */
+  ::selection {
+    background-color: hsl(var(--primary) / 0.35);
+    color: hsl(var(--foreground));
+  }
+
+  /*
+   * MDEditor 的 textarea 文字是透明的（-webkit-text-fill-color: transparent），
+   * 真正显示文字的是其下方的高亮层。因此选区背景必须半透明，
+   * 否则不透明色块会把下层文字完全盖住——这也是默认选区「看起来怪」的原因。
+   */
+  .w-md-editor-text-input::selection,
+  .w-md-editor textarea::selection {
+    background-color: hsl(var(--primary) / 0.42);
+  }
+
   /* Markdown 编辑器（@uiw/react-md-editor）：贴合主题，去掉自带边框/阴影/底色 */
   .w-md-editor {
     background-color: transparent;

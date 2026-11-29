@@ -41,6 +41,14 @@ export const createChapterSchema = z.object({
 
 export type CreateChapterInput = z.infer<typeof createChapterSchema>
 
+export const createChapterWithOutlineSchema = z.object({
+  projectId: projectIdSchema,
+  /** 用户指定的章节标题；缺省或空串表示由 AI 拟定 */
+  title: z.string().trim().max(60).optional()
+})
+
+export type CreateChapterWithOutlineInput = z.infer<typeof createChapterWithOutlineSchema>
+
 export const saveChapterSchema = z.object({
   id: z.string().uuid(),
   title: z.string().trim().min(1).optional(),
@@ -81,8 +89,13 @@ export const rewriteSchema = z.object({
   projectId: projectIdSchema,
   chapterId: chapterIdSchema,
   instruction: z.string().trim().min(1, '请描述改写要求'),
-  /** 选中的原文片段；为空则针对整章 */
-  selection: z.string().optional(),
+  /**
+   * 选中的文本区间（编辑器中的精确范围）；缺省则改写整章。
+   * 用区间而非片段字符串，避免相同文字在正文中出现多次时替换错位置。
+   */
+  selectionRange: z
+    .object({ start: z.number().int().min(0), end: z.number().int().min(0) })
+    .optional(),
   options: generationOptionsSchema.optional()
 })
 

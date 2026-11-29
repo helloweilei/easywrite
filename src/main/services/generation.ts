@@ -8,6 +8,12 @@ import * as versionRepo from '../db/chapter-version.repo'
 import * as promptRepo from '../db/prompt-block.repo'
 import { buildContext } from './context'
 import {
+  applyRewrite,
+  normalizeSelection,
+  sliceTarget,
+  type TextRange
+} from './rewrite-range'
+import {
   buildChapterMessages,
   buildContinueMessages,
   buildRewriteMessages,
@@ -130,24 +136,28 @@ export async function continueChapter(
   })
 }
 
-/** 改写：有选区则替换选区，否则替换整章 */
+/** 改写：有选区则只改写选中区间（按偏移精确替换），否则改写整章 */
 export async function rewriteChapter(
   projectId: string,
   chapterId: string,
   instruction: string,
-  selection?: string,
-  options?: GenerationOptions
+  options?: GenerationOptions,
+  selectionRange?: TextRange
 ): Promise<void> {
   const chapter = chapterRepo.getChapter(chapterId)
   const ctx = buildContext(projectId, chapterId, options?.context)
   const guidance = resolveGuidance(options)
-  const hasSelection = Boolean(selection?.trim())
-  const target = hasSelection ? (selection as string) : chapter.content
+  // 以落库正文为基准规范化偏移，夹取越界值；空/纯空白选区回退为整章
+  const range = normalizeSelection(chapter.content, selectionRange)
 
-  await runStream(chapterId, buildRewriteMessages(ctx, target, instruction, guidance), (full) => {
-    const content = hasSelection ? chapter.content.replace(selection as string, full) : full
-    chapterRepo.saveChapter({ id: chapterId, content, summary: summarize(content) })
-  })
+  await runStream(
+    chapterId,
+    buildRewriteMessages(ctx, sliceTarget(chapter.content, range), instruction, guidance),
+    (full) => {
+      const content = applyRewrite(chapter.content, range, full)
+      chapterRepo.saveChapter({ id: chapterId, content, summary: summarize(content) })
+    }
+  )
 }
 
 /**

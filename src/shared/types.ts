@@ -40,6 +40,15 @@ export interface ChapterWithContent extends Chapter {
   content: string
 }
 
+/** 新建章节（AI 同时规划大纲）的结果 */
+export interface ChapterWithOutlineResult {
+  chapterId: string
+  /** 大纲节点 id；null 表示细纲未生成（章节仍已创建） */
+  nodeId: string | null
+  /** 非致命问题（如大纲生成失败）的提示，供界面就地展示 */
+  warning: string | null
+}
+
 // ---------------- 大纲 ----------------
 
 export type OutlineNodeType = 'root' | 'volume' | 'chapter' | 'beat'

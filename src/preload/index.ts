@@ -3,6 +3,7 @@ import type {
   Chapter,
   ChapterVersion,
   ChapterWithContent,
+  ChapterWithOutlineResult,
   Character,
   ContextPreview,
   ModelConfig,
@@ -16,6 +17,7 @@ import type {
 } from '@shared/types'
 import type {
   CreateChapterInput,
+  CreateChapterWithOutlineInput,
   CreateCharacterInput,
   CreateOutlineNodeInput,
   CreateProjectInput,
@@ -77,6 +79,8 @@ const api = {
     list: (projectId: string) => invoke<Chapter[]>(IPC_CHANNELS.chapter.list, projectId),
     get: (id: string) => invoke<ChapterWithContent>(IPC_CHANNELS.chapter.get, id),
     create: (input: CreateChapterInput) => invoke<Chapter>(IPC_CHANNELS.chapter.create, input),
+    createWithOutline: (input: CreateChapterWithOutlineInput) =>
+      invoke<ChapterWithOutlineResult>(IPC_CHANNELS.chapter.createWithOutline, input),
     save: (input: SaveChapterInput) => invoke<Chapter>(IPC_CHANNELS.chapter.save, input),
     remove: (id: string) => invoke<void>(IPC_CHANNELS.chapter.remove, id),
     generate: (input: {

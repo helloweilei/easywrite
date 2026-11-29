@@ -1,13 +1,21 @@
 import { Bot, Send } from 'lucide-react'
+import { ResizeHandle } from '@renderer/components/layout/ResizeHandle'
+import { useLayoutStore } from '@renderer/store/layout'
+import { useCallback } from 'react'
 
-/** 右侧 Agent 对话面板：阶段 0 为占位结构；宽度由父级传入以支持拖拽调节 */
-interface ChatPanelProps {
-  width: number
-}
 
-export function ChatPanel({ width }: ChatPanelProps) {
+export function ChatPanel() {
+  const chatWidth = useLayoutStore((s) => s.chatWidth)
+  const setChatWidth = useLayoutStore((s) => s.setChatWidth)
+
+  // 手柄位于聊天面板左缘，面板宽度 = 视口右缘 - 鼠标 X
+  const handleDrag = useCallback(
+    (clientX: number) => setChatWidth(window.innerWidth - clientX),
+    [setChatWidth]
+  )
   return (
-    <aside style={{ width }} className="flex shrink-0 flex-col border-l border-border">
+    <aside style={{ width: chatWidth }} className="relative flex shrink-0 flex-col border-l border-border">
+      <ResizeHandle onDrag={handleDrag} />
       <div className="flex h-12 items-center gap-2 border-b border-border px-4">
         <Bot size={16} />
         <span className="text-sm font-medium">创作助手</span>
