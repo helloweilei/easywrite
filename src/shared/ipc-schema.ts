@@ -52,9 +52,29 @@ export type SaveChapterInput = z.infer<typeof saveChapterSchema>
 
 export const chapterIdSchema = z.string().uuid()
 
+// 生成精细控制：文风 / 技能 / 上下文注入（阶段 2）
+export const contextConfigSchema = z.object({
+  // null = 注入全部；空数组 = 不注入
+  worldSectionIds: z.array(z.string().uuid()).nullable(),
+  characterIds: z.array(z.string().uuid()).nullable(),
+  includePrevSummary: z.boolean().default(true)
+})
+
+export type ContextConfigInput = z.infer<typeof contextConfigSchema>
+
+export const generationOptionsSchema = z.object({
+  // null = 不指定文风
+  stylePresetId: z.string().uuid().nullable(),
+  skillIds: z.array(z.string().uuid()).default([]),
+  context: contextConfigSchema.optional()
+})
+
+export type GenerationOptionsInput = z.infer<typeof generationOptionsSchema>
+
 export const chapterActionSchema = z.object({
   projectId: projectIdSchema,
-  chapterId: chapterIdSchema
+  chapterId: chapterIdSchema,
+  options: generationOptionsSchema.optional()
 })
 
 export const rewriteSchema = z.object({
@@ -62,17 +82,37 @@ export const rewriteSchema = z.object({
   chapterId: chapterIdSchema,
   instruction: z.string().trim().min(1, '请描述改写要求'),
   /** 选中的原文片段；为空则针对整章 */
-  selection: z.string().optional()
+  selection: z.string().optional(),
+  options: generationOptionsSchema.optional()
 })
 
 export type RewriteInput = z.infer<typeof rewriteSchema>
+
+// ---------- 章节版本历史 ----------
+
+export const saveChapterVersionSchema = z.object({
+  chapterId: chapterIdSchema,
+  source: z.enum(['manual']).optional()
+})
+
+export type SaveChapterVersionInput = z.infer<typeof saveChapterVersionSchema>
+
+export const restoreChapterVersionSchema = z.object({
+  versionId: z.string().uuid()
+})
+
+export type RestoreChapterVersionInput = z.infer<typeof restoreChapterVersionSchema>
 
 // ---------------- 大纲编辑 / 章节联动 ----------------
 
 export const createOutlineNodeSchema = z.object({
   projectId: projectIdSchema,
-  title: z.string().trim().min(1, '章节标题不能为空'),
-  content: z.string().optional()
+  title: z.string().trim().min(1, '标题不能为空'),
+  content: z.string().optional(),
+  // 父节点；null/缺省 = 顶层（兼容阶段 1 的扁平大纲）
+  parentId: z.string().uuid().nullish(),
+  // 层级类型：总纲 / 卷 / 章 / 细纲
+  type: z.enum(['root', 'volume', 'chapter', 'beat']).default('chapter')
 })
 
 export type CreateOutlineNodeInput = z.infer<typeof createOutlineNodeSchema>
@@ -93,6 +133,15 @@ export const reorderOutlineSchema = z.object({
 })
 
 export type ReorderOutlineInput = z.infer<typeof reorderOutlineSchema>
+
+// 移动节点：变更父节点并插入到兄弟序列的指定下标（拖拽排序）
+export const moveOutlineSchema = z.object({
+  nodeId: outlineNodeIdSchema,
+  parentId: z.string().uuid().nullable(),
+  index: z.number().int().min(0)
+})
+
+export type MoveOutlineInput = z.infer<typeof moveOutlineSchema>
 
 export const outlineCreateChapterSchema = z.object({
   projectId: projectIdSchema,
@@ -147,3 +196,75 @@ export const saveCharacterSchema = z.object({
 export type SaveCharacterInput = z.infer<typeof saveCharacterSchema>
 
 export const characterIdSchema = z.string().uuid()
+
+// ---------------- AI 扩写（世界观 / 角色） ----------------
+
+export const expandWorldSectionSchema = z.object({
+  id: worldSectionIdSchema,
+  // 可选的扩写侧重，如「补充力量体系的代价与限制」
+  instruction: z.string().trim().max(500).optional()
+})
+
+export type ExpandWorldSectionInput = z.infer<typeof expandWorldSectionSchema>
+
+export const expandCharacterSchema = z.object({
+  id: characterIdSchema,
+  instruction: z.string().trim().max(500).optional()
+})
+
+export type ExpandCharacterInput = z.infer<typeof expandCharacterSchema>
+
+// ---------------- 文风预设 / 写作技能 ----------------
+
+export const saveStylePresetSchema = z.object({
+  id: z.string().uuid().optional(),
+  name: z.string().trim().min(1, '名称不能为空').max(50),
+  description: z.string().trim().max(200).optional(),
+  prompt: z.string().trim().min(1, '文风指导不能为空').max(2000)
+})
+
+export type SaveStylePresetInput = z.infer<typeof saveStylePresetSchema>
+
+export const stylePresetIdSchema = z.string().uuid()
+
+export const saveSkillSchema = z.object({
+  id: z.string().uuid().optional(),
+  name: z.string().trim().min(1, '名称不能为空').max(50),
+  description: z.string().trim().max(200).optional(),
+  prompt: z.string().trim().min(1, '技能指导不能为空').max(2000)
+})
+
+export type SaveSkillInput = z.infer<typeof saveSkillSchema>
+
+export const skillIdSchema = z.string().uuid()
+
+// ---------------- 上下文预览 / 导入导出 ----------------
+
+export const contextPreviewSchema = z.object({
+  projectId: projectIdSchema,
+  chapterId: chapterIdSchema
+})
+
+export type ContextPreviewInput = z.infer<typeof contextPreviewSchema>
+
+export const exportFormatSchema = z.enum(['md', 'txt'])
+
+export const exportBookSchema = z.object({
+  projectId: projectIdSchema,
+  format: exportFormatSchema
+})
+
+export type ExportBookInput = z.infer<typeof exportBookSchema>
+
+export const exportChapterSchema = z.object({
+  chapterId: chapterIdSchema,
+  format: exportFormatSchema
+})
+
+export type ExportChapterInput = z.infer<typeof exportChapterSchema>
+
+export const importChaptersSchema = z.object({
+  projectId: projectIdSchema
+})
+
+export type ImportChaptersInput = z.infer<typeof importChaptersSchema>

@@ -72,6 +72,18 @@ export function WorldView() {
     }
   }
 
+  /** AI 扩写：成功后内容经 worldChanged 事件刷新同步；异常就地提示 */
+  const enhanceSection = async (id: string): Promise<boolean> => {
+    setError(null)
+    try {
+      unwrap(await window.api.world.expand({ id }))
+      return true
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+      return false
+    }
+  }
+
   return (
     <PageShell
       title="世界观设定"
@@ -99,6 +111,8 @@ export function WorldView() {
                 titlePlaceholder="设定分节标题，如：地理、力量体系"
                 contentPlaceholder="详细设定内容…"
                 onSave={(title, content) => saveSection(section.id, title, content)}
+                onEnhance={() => enhanceSection(section.id)}
+                enhanceLabel="AI 扩写该设定"
                 onDelete={() => setDeleting(section)}
               />
             ))}

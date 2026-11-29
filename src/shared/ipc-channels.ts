@@ -25,7 +25,10 @@ export const IPC_CHANNELS = {
     generate: 'chapter:generate',
     continue: 'chapter:continue',
     rewrite: 'chapter:rewrite',
-    stop: 'chapter:stop'
+    stop: 'chapter:stop',
+    versions: 'chapter:versions',
+    saveVersion: 'chapter:saveVersion',
+    restoreVersion: 'chapter:restoreVersion'
   },
   outline: {
     get: 'outline:get',
@@ -34,19 +37,42 @@ export const IPC_CHANNELS = {
     save: 'outline:save',
     remove: 'outline:remove',
     reorder: 'outline:reorder',
-    createChapter: 'outline:createChapter'
+    createChapter: 'outline:createChapter',
+    move: 'outline:move'
   },
   world: {
     get: 'world:get',
     create: 'world:create',
     save: 'world:save',
-    remove: 'world:remove'
+    remove: 'world:remove',
+    expand: 'world:expand'
   },
   character: {
     list: 'character:list',
     create: 'character:create',
     save: 'character:save',
-    remove: 'character:remove'
+    remove: 'character:remove',
+    expand: 'character:expand'
+  },
+  style: {
+    list: 'style:list',
+    save: 'style:save',
+    remove: 'style:delete'
+  },
+  skill: {
+    list: 'skill:list',
+    save: 'skill:save',
+    remove: 'skill:delete'
+  },
+  context: {
+    preview: 'context:preview'
+  },
+  export: {
+    book: 'export:book',
+    chapter: 'export:chapter'
+  },
+  import: {
+    chapters: 'import:chapters'
   },
   pipeline: {
     run: 'pipeline:run',
@@ -64,6 +90,8 @@ export const IPC_EVENTS = {
   outlineChanged: 'outline:changed',
   worldChanged: 'world:changed',
   charactersChanged: 'characters:changed',
+  skillChanged: 'skill:changed',
+  styleChanged: 'style:changed',
   pipelineProgress: 'pipeline:progress',
   pipelineDone: 'pipeline:done',
   pipelineError: 'pipeline:error'

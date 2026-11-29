@@ -76,6 +76,68 @@ export interface Character {
   order: number
 }
 
+// ---------------- 章节版本历史 ----------------
+
+/** 版本来源：AI 改写前快照 / AI 产物 / 手动存档 / 回滚前快照 */
+export type ChapterVersionSource = 'pre-ai' | 'ai' | 'manual' | 'restore'
+
+export interface ChapterVersion {
+  id: string
+  chapterId: string
+  wordCount: number
+  source: ChapterVersionSource
+  createdAt: string
+}
+
+// ---------------- 文风预设 / 写作技能 ----------------
+
+export interface StylePreset {
+  id: string
+  name: string
+  description: string
+  /** 注入生成任务系统提示的文风指导片段 */
+  prompt: string
+  isBuiltin: boolean
+  order: number
+}
+
+export interface Skill {
+  id: string
+  name: string
+  description: string
+  /** 注入生成任务系统提示的写作技巧片段 */
+  prompt: string
+  isBuiltin: boolean
+  order: number
+}
+
+// ---------------- 上下文注入 ----------------
+
+/**
+ * 生成任务的上下文注入配置：null 表示注入全部，数组为空等价于不注入。
+ * 由渲染端「上下文面板」勾选产生，主进程按其裁剪装配内容。
+ */
+export interface ContextConfig {
+  worldSectionIds: string[] | null
+  characterIds: string[] | null
+  includePrevSummary: boolean
+}
+
+/** 生成任务的精细控制项（文风 / 技能 / 上下文注入） */
+export interface GenerationOptions {
+  stylePresetId: string | null
+  skillIds: string[]
+  context?: ContextConfig
+}
+
+/** 上下文预览：生成某章时实际会注入的内容（供可视化面板勾选） */
+export interface ContextPreview {
+  worldSections: { id: string; title: string; content: string }[]
+  characters: { id: string; name: string; profile: string }[]
+  prevSummary: string
+  chapterOutline: string
+}
+
 // ---------------- 模型配置 ----------------
 
 export interface ModelConfig {

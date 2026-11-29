@@ -5,6 +5,7 @@ import {
   readChapterContent,
   writeChapterContent
 } from '../storage/chapters'
+import { deleteVersionsOfChapter } from './chapter-version.repo'
 import type { Chapter, ChapterWithContent } from '@shared/types'
 import type { CreateChapterInput, SaveChapterInput } from '@shared/ipc-schema'
 
@@ -102,9 +103,10 @@ export function saveChapter(input: SaveChapterInput): Chapter {
   return toChapter({ ...row, title, summary, updated_at: now })
 }
 
-/** 删除章节：删库记录并清理正文文件 */
+/** 删除章节：删库记录、正文文件与版本历史 */
 export function deleteChapter(chapterId: string): void {
   const row = getRow(chapterId)
   getDatabase().prepare('DELETE FROM chapter WHERE id = ?').run(chapterId)
   deleteChapterContent(row.project_id, chapterId)
+  deleteVersionsOfChapter(chapterId)
 }

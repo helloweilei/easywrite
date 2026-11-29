@@ -3,6 +3,9 @@ import MDEditor from '@uiw/react-md-editor'
 import {
   Check,
   ChevronDown,
+  History,
+  MoreHorizontal,
+  PanelRight,
   Pencil,
   PenLine,
   Plus,
@@ -17,6 +20,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@renderer/components/ui/dropdown-menu'
 import { Button } from '@renderer/components/ui/button'
@@ -30,11 +34,14 @@ import {
   DialogTitle
 } from '@renderer/components/ui/dialog'
 import { ConfirmDialog } from '@renderer/components/ui/confirm-dialog'
+import { GenerationSettings } from './GenerationSettings'
+import { ContextPanel, type ContextSelection } from './ContextPanel'
+import { VersionHistoryDialog } from './VersionHistoryDialog'
 import { useAppStore } from '@renderer/store/app'
 import { unwrap } from '@renderer/lib/ipc'
 import { countWords } from '@renderer/lib/format'
 import { IPC_EVENTS } from '@shared/ipc-channels'
-import type { Chapter } from '@shared/types'
+import type { Chapter, GenerationOptions } from '@shared/types'
 
 type StreamMode = 'generate' | 'continue' | 'rewrite' | null
 
@@ -56,6 +63,13 @@ export function ChapterWorkspace() {
   const [rewriteInstruction, setRewriteInstruction] = useState('润色文字，增强画面感与节奏')
   const [generateOpen, setGenerateOpen] = useState(false)
   const [continueOpen, setContinueOpen] = useState(false)
+  // 阶段 2：生成精细控制（文风/技能持久化到本地，上下文勾选为会话级）
+  const [stylePresetId, setStylePresetId] = useState<string | null>(null)
+  const [skillIds, setSkillIds] = useState<string[]>([])
+  const [contextSelection, setContextSelection] = useState<ContextSelection | null>(null)
+  const [contextOpen, setContextOpen] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
 
   // 编辑态：默认只读，避免随时编辑造成误操作；显式「编辑」进入、「保存/取消」退出
   const [editing, setEditing] = useState(false)
@@ -143,6 +157,55 @@ export function ChapterWorkspace() {
     savedTimer.current = setTimeout(() => setSaved(false), 2000)
   }
 
+  /** 就地提示（导出路径等），数秒后自动消失 */
+  const flashNotice = (message: string) => {
+    setNotice(message)
+    setTimeout(() => setNotice(null), 6000)
+  }
+
+  // 文风/技能选择按项目持久化到本地：上下文勾选不持久化，避免设定删除后留下失效选择
+  useEffect(() => {
+    if (!projectId) return
+    try {
+      const raw = localStorage.getItem(`easywrite:gen:${projectId}`)
+      if (raw) {
+        const saved = JSON.parse(raw) as { stylePresetId: string | null; skillIds: string[] }
+        setStylePresetId(saved.stylePresetId ?? null)
+        setSkillIds(Array.isArray(saved.skillIds) ? saved.skillIds : [])
+      } else {
+        setStylePresetId(null)
+        setSkillIds([])
+      }
+    } catch {
+      // 本地缓存损坏时静默回到默认，不阻塞写作
+      setStylePresetId(null)
+      setSkillIds([])
+    }
+    setContextSelection(null)
+  }, [projectId])
+
+  useEffect(() => {
+    if (!projectId) return
+    localStorage.setItem(`easywrite:gen:${projectId}`, JSON.stringify({ stylePresetId, skillIds }))
+  }, [projectId, stylePresetId, skillIds])
+
+  /** 组装生成选项：勾选态转成主进程的 ContextConfig（null 语义 = 全部注入） */
+  const buildOptions = (): GenerationOptions => ({
+    stylePresetId,
+    skillIds,
+    context: contextSelection
+      ? {
+          worldSectionIds: [...contextSelection.worldIds],
+          characterIds: [...contextSelection.characterIds],
+          includePrevSummary: contextSelection.includeSummary
+        }
+      : undefined
+  })
+
+  const toggleSkill = (id: string) => {
+    setSkillIds((prev) => (prev.includes(id) ? prev.filter((s) => s !== id) : [...prev, id]))
+  }
+
   const startEdit = () => setEditing(true)
 
   const cancelEdit = () => {
@@ -192,14 +255,14 @@ export function ChapterWorkspace() {
   const confirmContinue = () => {
     setContinueOpen(false)
     void run('continue', () =>
-      window.api.chapter.continue({ projectId: projectId!, chapterId: currentId! })
+      window.api.chapter.continue({ projectId: projectId!, chapterId: currentId!, options: buildOptions() })
     )
   }
 
   const confirmGenerate = () => {
     setGenerateOpen(false)
     void run('generate', () =>
-      window.api.chapter.generate({ projectId: projectId!, chapterId: currentId! })
+      window.api.chapter.generate({ projectId: projectId!, chapterId: currentId!, options: buildOptions() })
     )
   }
 
@@ -208,7 +271,7 @@ export function ChapterWorkspace() {
     if (!instruction) return
     setRewriteOpen(false)
     void run('rewrite', () =>
-      window.api.chapter.rewrite({ projectId: projectId!, chapterId: currentId!, instruction })
+      window.api.chapter.rewrite({ projectId: projectId!, chapterId: currentId!, instruction, options: buildOptions() })
     )
   }
 
@@ -238,6 +301,42 @@ export function ChapterWorkspace() {
     }
   }
 
+  // ---------- 导出 / 导入 / 版本 ----------
+
+  const exportCurrent = async (format: 'md' | 'txt') => {
+    if (!currentId) return
+    setError(null)
+    try {
+      const path = unwrap(await window.api.export.chapter({ chapterId: currentId, format }))
+      if (path) flashNotice(`已导出本章：${path}`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const exportBook = async (format: 'md' | 'txt') => {
+    if (!projectId) return
+    setError(null)
+    try {
+      const path = unwrap(await window.api.export.book({ projectId, format }))
+      if (path) flashNotice(`已导出全书：${path}`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  /** 导入 TXT/MD 并按标题拆分为多章；成功后章节列表经 chapterChanged 事件刷新 */
+  const importFromFile = async () => {
+    if (!projectId) return
+    setError(null)
+    try {
+      const created = unwrap(await window.api.import.chapters({ projectId }))
+      if (created && created.length > 0) flashNotice(`已导入 ${created.length} 章`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
   const streaming = mode !== null
 
   return (
@@ -246,9 +345,37 @@ export function ChapterWorkspace() {
       <div className="flex w-60 shrink-0 flex-col border-r border-border">
         <div className="flex items-center justify-between border-b border-border px-3 py-2">
           <span className="text-sm font-medium">章节</span>
-          <Button variant="ghost" size="sm" title="新建空白章节" onClick={() => void createChapter()}>
-            <Plus size={14} /> 新建
-          </Button>
+          <div className="flex items-center gap-1">
+            <Button variant="ghost" size="sm" title="新建空白章节" onClick={() => void createChapter()}>
+              <Plus size={14} /> 新建
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" title="导出 / 导入" className="h-8 w-8">
+                  <MoreHorizontal size={16} />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={() => void exportCurrent('md')}>
+                  导出本章（Markdown）
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => void exportCurrent('txt')}>
+                  导出本章（纯文本）
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => void exportBook('md')}>
+                  导出全书（Markdown）
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => void exportBook('txt')}>
+                  导出全书（纯文本）
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => void importFromFile()}>
+                  导入文稿（TXT/MD 按标题拆分）
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         </div>
         <div className="flex-1 overflow-y-auto">
           {chapters.map((c, index) => (
@@ -286,11 +413,12 @@ export function ChapterWorkspace() {
         </div>
       </div>
 
-      {/* 阅读 / 编辑区 */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      {/* 阅读 / 编辑区 + 可选上下文面板 */}
+      <div className="flex min-w-0 flex-1">
+        <div className="flex min-w-0 flex-1 flex-col">
         {currentId ? (
           <>
-            <div className="flex items-center gap-2 border-b border-border px-4 py-2">
+            <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2">
               <span className="shrink-0 text-sm font-medium text-muted-foreground">
                 第 {currentNumber} 章
               </span>
@@ -306,13 +434,40 @@ export function ChapterWorkspace() {
               )}
               <div className="ml-auto flex items-center gap-2">
                 {saved && <span className="text-xs text-success">已保存</span>}
+                {notice && (
+                  <span className="max-w-[280px] truncate text-xs text-success" title={notice}>
+                    {notice}
+                  </span>
+                )}
                 <span className="text-xs text-muted-foreground">{countWords(content)} 字</span>
+                <Button
+                  size="sm"
+                  variant={contextOpen ? 'secondary' : 'ghost'}
+                  title="查看并裁剪 AI 生成时注入的上下文"
+                  onClick={() => setContextOpen((v) => !v)}
+                >
+                  <PanelRight size={14} /> 上下文
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  title="版本历史与回滚"
+                  onClick={() => setHistoryOpen(true)}
+                >
+                  <History size={14} /> 历史
+                </Button>
                 {streaming ? (
                   <Button size="sm" variant="danger" title="停止当前 AI 生成" onClick={stop}>
                     <Square size={14} /> 停止
                   </Button>
                 ) : editing ? (
                   <>
+                    <GenerationSettings
+                      stylePresetId={stylePresetId}
+                      onStyleChange={setStylePresetId}
+                      skillIds={skillIds}
+                      onSkillToggle={toggleSkill}
+                    />
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button size="sm" variant="outline" title="AI 生成 / 续写 / 改写">
@@ -393,7 +548,24 @@ export function ChapterWorkspace() {
             新建一个章节，或到「一键托管」让 AI 自动成书
           </div>
         )}
+        </div>
+
+        {contextOpen && projectId && currentId && (
+          <ContextPanel
+            projectId={projectId}
+            chapterId={currentId}
+            selection={contextSelection}
+            onChange={setContextSelection}
+          />
+        )}
       </div>
+
+      <VersionHistoryDialog
+        open={historyOpen}
+        onOpenChange={setHistoryOpen}
+        chapterId={currentId}
+        onRestored={() => currentId && void openChapter(currentId, true)}
+      />
 
       <ConfirmDialog
         open={deleting !== null}

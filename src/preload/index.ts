@@ -1,12 +1,16 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
   Chapter,
+  ChapterVersion,
   ChapterWithContent,
   Character,
+  ContextPreview,
   ModelConfig,
   OutlineNode,
   Project,
   ProjectSummary,
+  Skill,
+  StylePreset,
   WorldSection,
   IpcResult
 } from '@shared/types'
@@ -16,16 +20,27 @@ import type {
   CreateOutlineNodeInput,
   CreateProjectInput,
   CreateWorldSectionInput,
+  ExpandCharacterInput,
+  ExpandWorldSectionInput,
+  ExportBookInput,
+  ExportChapterInput,
+  ImportChaptersInput,
+  MoveOutlineInput,
   OutlineCreateChapterInput,
   PipelineRunInput,
+  RestoreChapterVersionInput,
   ReorderOutlineInput,
   RewriteInput,
   SaveChapterInput,
+  SaveChapterVersionInput,
   SaveCharacterInput,
   SaveModelInput,
   SaveOutlineNodeInput,
+  SaveSkillInput,
+  SaveStylePresetInput,
   SaveWorldSectionInput
 } from '@shared/ipc-schema'
+import type { GenerationOptions } from '@shared/types'
 import {
   IPC_CHANNELS,
   IPC_EVENTS,
@@ -64,12 +79,24 @@ const api = {
     create: (input: CreateChapterInput) => invoke<Chapter>(IPC_CHANNELS.chapter.create, input),
     save: (input: SaveChapterInput) => invoke<Chapter>(IPC_CHANNELS.chapter.save, input),
     remove: (id: string) => invoke<void>(IPC_CHANNELS.chapter.remove, id),
-    generate: (input: { projectId: string; chapterId: string }) =>
-      invoke<void>(IPC_CHANNELS.chapter.generate, input),
-    continue: (input: { projectId: string; chapterId: string }) =>
-      invoke<void>(IPC_CHANNELS.chapter.continue, input),
+    generate: (input: {
+      projectId: string
+      chapterId: string
+      options?: GenerationOptions
+    }) => invoke<void>(IPC_CHANNELS.chapter.generate, input),
+    continue: (input: {
+      projectId: string
+      chapterId: string
+      options?: GenerationOptions
+    }) => invoke<void>(IPC_CHANNELS.chapter.continue, input),
     rewrite: (input: RewriteInput) => invoke<void>(IPC_CHANNELS.chapter.rewrite, input),
-    stop: (chapterId: string) => invoke<void>(IPC_CHANNELS.chapter.stop, chapterId)
+    stop: (chapterId: string) => invoke<void>(IPC_CHANNELS.chapter.stop, chapterId),
+    versions: (chapterId: string) =>
+      invoke<ChapterVersion[]>(IPC_CHANNELS.chapter.versions, chapterId),
+    saveVersion: (input: SaveChapterVersionInput) =>
+      invoke<ChapterVersion>(IPC_CHANNELS.chapter.saveVersion, input),
+    restoreVersion: (input: RestoreChapterVersionInput) =>
+      invoke<Chapter>(IPC_CHANNELS.chapter.restoreVersion, input)
   },
   outline: {
     get: (projectId: string) => invoke<OutlineNode[]>(IPC_CHANNELS.outline.get, projectId),
@@ -78,6 +105,7 @@ const api = {
     save: (input: SaveOutlineNodeInput) => invoke<OutlineNode>(IPC_CHANNELS.outline.save, input),
     remove: (id: string) => invoke<void>(IPC_CHANNELS.outline.remove, id),
     reorder: (input: ReorderOutlineInput) => invoke<void>(IPC_CHANNELS.outline.reorder, input),
+    move: (input: MoveOutlineInput) => invoke<OutlineNode>(IPC_CHANNELS.outline.move, input),
     createChapter: (input: OutlineCreateChapterInput) =>
       invoke<string>(IPC_CHANNELS.outline.createChapter, input)
   },
@@ -86,13 +114,40 @@ const api = {
     create: (input: CreateWorldSectionInput) =>
       invoke<WorldSection>(IPC_CHANNELS.world.create, input),
     save: (input: SaveWorldSectionInput) => invoke<WorldSection>(IPC_CHANNELS.world.save, input),
-    remove: (id: string) => invoke<void>(IPC_CHANNELS.world.remove, id)
+    remove: (id: string) => invoke<void>(IPC_CHANNELS.world.remove, id),
+    expand: (input: ExpandWorldSectionInput) =>
+      invoke<WorldSection>(IPC_CHANNELS.world.expand, input)
   },
   character: {
     list: (projectId: string) => invoke<Character[]>(IPC_CHANNELS.character.list, projectId),
     create: (input: CreateCharacterInput) => invoke<Character>(IPC_CHANNELS.character.create, input),
     save: (input: SaveCharacterInput) => invoke<Character>(IPC_CHANNELS.character.save, input),
-    remove: (id: string) => invoke<void>(IPC_CHANNELS.character.remove, id)
+    remove: (id: string) => invoke<void>(IPC_CHANNELS.character.remove, id),
+    expand: (input: ExpandCharacterInput) =>
+      invoke<Character>(IPC_CHANNELS.character.expand, input)
+  },
+  style: {
+    list: () => invoke<StylePreset[]>(IPC_CHANNELS.style.list),
+    save: (input: SaveStylePresetInput) => invoke<StylePreset>(IPC_CHANNELS.style.save, input),
+    remove: (id: string) => invoke<void>(IPC_CHANNELS.style.remove, id)
+  },
+  skill: {
+    list: () => invoke<Skill[]>(IPC_CHANNELS.skill.list),
+    save: (input: SaveSkillInput) => invoke<Skill>(IPC_CHANNELS.skill.save, input),
+    remove: (id: string) => invoke<void>(IPC_CHANNELS.skill.remove, id)
+  },
+  context: {
+    preview: (projectId: string, chapterId: string) =>
+      invoke<ContextPreview>(IPC_CHANNELS.context.preview, { projectId, chapterId })
+  },
+  export: {
+    book: (input: ExportBookInput) => invoke<string | null>(IPC_CHANNELS.export.book, input),
+    chapter: (input: ExportChapterInput) =>
+      invoke<string | null>(IPC_CHANNELS.export.chapter, input)
+  },
+  import: {
+    chapters: (input: ImportChaptersInput) =>
+      invoke<string[] | null>(IPC_CHANNELS.import.chapters, input)
   },
   pipeline: {
     run: (input: PipelineRunInput) => invoke<void>(IPC_CHANNELS.pipeline.run, input),

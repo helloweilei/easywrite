@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Check, Pencil, Trash2, X } from 'lucide-react'
+import { Check, Loader2, Pencil, Trash2, Wand2, X } from 'lucide-react'
 import { Button } from './button'
 import { Input, Textarea } from './input'
 
@@ -13,11 +13,16 @@ interface EditableCardProps {
   onSave: (title: string, content: string) => Promise<boolean>
   /** 删除（由外层弹出确认框） */
   onDelete: () => void
+  /** AI 扩写（可选）；返回 true 表示成功，内容随后经事件刷新同步回来 */
+  onEnhance?: () => Promise<boolean>
+  /** 扩写按钮的悬浮提示与无障碍标签 */
+  enhanceLabel?: string
 }
 
 /**
  * 只读优先的可编辑卡片：默认只读，显式「编辑」进入、保存/取消退出。
  * 删除只负责触发回调，实际二次确认由外层 ConfirmDialog 统一处理。
+ * onEnhance 为可选的 AI 扩写入口，扩写期间按钮转菊花并禁用，防重复触发。
  */
 export function EditableCard({
   title,
@@ -25,13 +30,16 @@ export function EditableCard({
   titlePlaceholder,
   contentPlaceholder,
   onSave,
-  onDelete
+  onDelete,
+  onEnhance,
+  enhanceLabel = 'AI 扩写'
 }: EditableCardProps) {
   const [editing, setEditing] = useState(false)
   const [draftTitle, setDraftTitle] = useState(title)
   const [draftContent, setDraftContent] = useState(content)
+  const [enhancing, setEnhancing] = useState(false)
 
-  // 外部数据变化（保存后、AI 重新生成等）时同步草稿
+  // 外部数据变化（保存后、AI 扩写刷新等）时同步草稿，避免展示陈旧内容
   useEffect(() => {
     setDraftTitle(title)
     setDraftContent(content)
@@ -46,6 +54,16 @@ export function EditableCard({
   const save = async () => {
     const ok = await onSave(draftTitle, draftContent)
     if (ok) setEditing(false)
+  }
+
+  const enhance = async () => {
+    if (!onEnhance || enhancing) return
+    setEnhancing(true)
+    try {
+      await onEnhance()
+    } finally {
+      setEnhancing(false)
+    }
   }
 
   return (
@@ -79,6 +97,21 @@ export function EditableCard({
             </>
           ) : (
             <>
+              {onEnhance && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  title={enhanceLabel}
+                  disabled={enhancing}
+                  onClick={() => void enhance()}
+                >
+                  {enhancing ? (
+                    <Loader2 size={16} className="animate-spin" />
+                  ) : (
+                    <Wand2 size={16} className="text-primary" />
+                  )}
+                </Button>
+              )}
               <Button variant="ghost" size="icon" title="编辑" onClick={startEdit}>
                 <Pencil size={16} />
               </Button>

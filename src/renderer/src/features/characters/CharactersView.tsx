@@ -71,6 +71,18 @@ export function CharactersView() {
     }
   }
 
+  /** AI 扩写：成功后人设经 charactersChanged 事件刷新同步；异常就地提示 */
+  const enhanceCharacter = async (id: string): Promise<boolean> => {
+    setError(null)
+    try {
+      unwrap(await window.api.character.expand({ id }))
+      return true
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+      return false
+    }
+  }
+
   return (
     <PageShell
       title="角色设定"
@@ -98,6 +110,8 @@ export function CharactersView() {
                 titlePlaceholder="角色名"
                 contentPlaceholder="角色人设：外貌、性格、背景、目标…"
                 onSave={(name, profile) => saveCharacter(character.id, name, profile)}
+                onEnhance={() => enhanceCharacter(character.id)}
+                enhanceLabel="AI 扩写该角色人设"
                 onDelete={() => setDeleting(character)}
               />
             ))}

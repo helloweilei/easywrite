@@ -3,15 +3,17 @@ import { IPC_EVENTS } from '@shared/ipc-channels'
 import { streamChat } from '../llm/client'
 import { getActiveModel } from '../db/model.repo'
 import * as chapterRepo from '../db/chapter.repo'
-import * as projectRepo from '../db/project.repo'
-import * as contentRepo from '../db/content.repo'
 import * as outlineRepo from '../db/outline.repo'
+import * as versionRepo from '../db/chapter-version.repo'
+import * as promptRepo from '../db/prompt-block.repo'
+import { buildContext } from './context'
 import {
   buildChapterMessages,
   buildContinueMessages,
   buildRewriteMessages,
-  type ChapterContext
+  composeGuidance
 } from '../prompts'
+import type { GenerationOptions } from '@shared/types'
 import type { ChatMessage } from '../llm/client'
 
 // 进行中的生成任务：chapterId -> AbortController，用于「停止」
@@ -28,45 +30,32 @@ function summarize(content: string): string {
   return content.replace(/\s+/g, '').slice(0, 200)
 }
 
-/** 组装生成某章所需的上下文（世界观 + 角色 + 大纲 + 前情摘要） */
-function buildContext(projectId: string, chapterId: string): ChapterContext {
-  const project = projectRepo.getProject(projectId)
-  const world = contentRepo
-    .getWorld(projectId)
-    .map((w) => `## ${w.title}\n${w.content}`)
-    .join('\n\n')
-  const characters = contentRepo
-    .getCharacters(projectId)
-    .map((c) => `${c.name}：${c.profile}`)
-    .join('\n')
-  const outline = outlineRepo.getOutline(projectId)
-  const chapter = chapterRepo.getChapter(chapterId)
-  // 优先按 chapter_id 精确关联；旧数据未关联时回退标题匹配
-  const chapterOutline =
-    outline.find((o) => o.chapterId === chapterId)?.content ??
-    outline.find((o) => o.title === chapter.title)?.content ??
-    ''
-
-  // 前情提要：拼接本章之前各章摘要（滚动摘要的简化版）
-  const prevSummary = chapterRepo
-    .listChapters(projectId)
-    .filter((c) => c.order < chapter.order && c.summary)
-    .map((c) => c.summary)
-    .join('\n')
-
-  return {
-    projectName: project.name,
-    synopsis: project.synopsis,
-    world,
-    characters,
-    chapterTitle: chapter.title,
-    chapterOutline,
-    prevSummary
+/**
+ * 解析生成选项为系统提示附加段：文风预设 + 技能列表。
+ * 预设/技能被删除时静默降级（只跳过该片段），不让一次生成因此失败。
+ */
+function resolveGuidance(options?: GenerationOptions): string {
+  if (!options) return ''
+  try {
+    const stylePrompt = options.stylePresetId
+      ? promptRepo.listStyles().find((s) => s.id === options.stylePresetId)?.prompt
+      : undefined
+    const skillPrompts = options.skillIds.length
+      ? promptRepo
+          .listSkills()
+          .filter((s) => options.skillIds.includes(s.id))
+          .map((s) => s.prompt)
+      : []
+    return composeGuidance(stylePrompt, skillPrompts)
+  } catch {
+    return ''
   }
 }
 
 /**
  * 统一流式执行：转发增量、落库、广播完成/失败。
+ * 版本快照策略：流式开始前对当前正文存 pre-ai 快照（AI 覆盖前的手动成果），
+ * 成功后对新正文存 ai 快照——用户可随时在版本历史中回滚任一节点。
  * 取消时安静结束；真实错误会广播后继续抛出（供流水线中断）。
  */
 async function runStream(
@@ -78,6 +67,13 @@ async function runStream(
   const controller = new AbortController()
   controllers.set(chapterId, controller)
 
+  // AI 即将覆盖/追加正文，先把当前状态存档（内容未变化时 repo 会自动跳过）
+  try {
+    versionRepo.createVersion(chapterId, 'pre-ai')
+  } catch {
+    // 快照失败不阻塞生成：版本历史是辅助能力，主流程优先
+  }
+
   try {
     const full = await streamChat({
       ...model,
@@ -86,6 +82,11 @@ async function runStream(
       onDelta: (delta) => broadcast(IPC_EVENTS.chapterDelta, { chapterId, delta })
     })
     await onDone(full)
+    try {
+      versionRepo.createVersion(chapterId, 'ai')
+    } catch {
+      // 同上：快照失败不影响生成结果
+    }
     broadcast(IPC_EVENTS.chapterDone, { chapterId })
     broadcast(IPC_EVENTS.chapterChanged, { chapterId })
   } catch (err) {
@@ -102,18 +103,28 @@ async function runStream(
 }
 
 /** 整章生成：完成后覆盖本章正文 */
-export async function generateChapter(projectId: string, chapterId: string): Promise<void> {
-  const ctx = buildContext(projectId, chapterId)
-  await runStream(chapterId, buildChapterMessages(ctx), (full) => {
+export async function generateChapter(
+  projectId: string,
+  chapterId: string,
+  options?: GenerationOptions
+): Promise<void> {
+  const ctx = buildContext(projectId, chapterId, options?.context)
+  const guidance = resolveGuidance(options)
+  await runStream(chapterId, buildChapterMessages(ctx, guidance), (full) => {
     chapterRepo.saveChapter({ id: chapterId, content: full, summary: summarize(full) })
   })
 }
 
 /** 续写：完成后把新内容追加到已有正文 */
-export async function continueChapter(projectId: string, chapterId: string): Promise<void> {
+export async function continueChapter(
+  projectId: string,
+  chapterId: string,
+  options?: GenerationOptions
+): Promise<void> {
   const chapter = chapterRepo.getChapter(chapterId)
-  const ctx = buildContext(projectId, chapterId)
-  await runStream(chapterId, buildContinueMessages(ctx, chapter.content), (full) => {
+  const ctx = buildContext(projectId, chapterId, options?.context)
+  const guidance = resolveGuidance(options)
+  await runStream(chapterId, buildContinueMessages(ctx, chapter.content, guidance), (full) => {
     const content = chapter.content + full
     chapterRepo.saveChapter({ id: chapterId, content, summary: summarize(content) })
   })
@@ -124,14 +135,16 @@ export async function rewriteChapter(
   projectId: string,
   chapterId: string,
   instruction: string,
-  selection?: string
+  selection?: string,
+  options?: GenerationOptions
 ): Promise<void> {
   const chapter = chapterRepo.getChapter(chapterId)
-  const ctx = buildContext(projectId, chapterId)
+  const ctx = buildContext(projectId, chapterId, options?.context)
+  const guidance = resolveGuidance(options)
   const hasSelection = Boolean(selection?.trim())
   const target = hasSelection ? (selection as string) : chapter.content
 
-  await runStream(chapterId, buildRewriteMessages(ctx, target, instruction), (full) => {
+  await runStream(chapterId, buildRewriteMessages(ctx, target, instruction, guidance), (full) => {
     const content = hasSelection ? chapter.content.replace(selection as string, full) : full
     chapterRepo.saveChapter({ id: chapterId, content, summary: summarize(content) })
   })
@@ -148,6 +161,8 @@ export async function createChapterFromOutline(
 ): Promise<string> {
   const node = outlineRepo.getOutlineNode(nodeId)
   if (node.projectId !== projectId) throw new Error('大纲节点不属于当前项目')
+  // 只有章节级节点能对应正文章节；细纲/卷/总纲无独立正文的语义
+  if (node.type !== 'chapter') throw new Error('只有章节级大纲节点可以创建章节')
 
   let chapterId = node.chapterId
   if (!chapterId) {

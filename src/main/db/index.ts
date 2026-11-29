@@ -68,6 +68,55 @@ CREATE TABLE IF NOT EXISTS characters (
   profile    TEXT NOT NULL DEFAULT '',
   sort_order INTEGER NOT NULL DEFAULT 0
 );
+
+-- 章节版本快照：AI 覆盖前 / AI 产物 / 手动存档 / 回滚前
+CREATE TABLE IF NOT EXISTS chapter_version (
+  id         TEXT PRIMARY KEY,
+  chapter_id TEXT NOT NULL,
+  content    TEXT NOT NULL,
+  word_count INTEGER NOT NULL DEFAULT 0,
+  source     TEXT NOT NULL DEFAULT 'manual',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chapter_version_chapter
+  ON chapter_version (chapter_id, created_at DESC);
+
+-- 文风预设与写作技能：内置（builtin=1，不可修改）与用户自定义并存
+CREATE TABLE IF NOT EXISTS style_preset (
+  id          TEXT PRIMARY KEY,
+  name        TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  prompt      TEXT NOT NULL,
+  builtin     INTEGER NOT NULL DEFAULT 0,
+  sort_order  INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS skill (
+  id          TEXT PRIMARY KEY,
+  name        TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  prompt      TEXT NOT NULL,
+  builtin     INTEGER NOT NULL DEFAULT 0,
+  sort_order  INTEGER NOT NULL DEFAULT 0
+);
+`
+
+// 内置文风/技能种子：固定 UUID + INSERT OR IGNORE，保证升级幂等且不可被用户改动
+// （内置条目在业务层禁止编辑删除，见 prompt-block.repo.ts）
+const SEEDS = `
+INSERT OR IGNORE INTO style_preset (id, name, description, prompt, builtin, sort_order) VALUES
+  ('00000000-0000-4000-8000-000000000001', '平实利落', '短句推进，克制准确', '语言简洁准确，多用短句，少形容词堆砌，叙事直接推进，不绕弯子。', 1, 0),
+  ('00000000-0000-4000-8000-000000000002', '细腻抒情', '注重心理与环境描写', '笔触细腻，注重心理与环境描写，允许适度抒情但不矫饰，情绪藏在细节里。', 1, 1),
+  ('00000000-0000-4000-8000-000000000003', '冷硬悬疑', '克制叙述，留白释放信息', '冷静克制的叙述口吻，信息有保留地释放，营造紧张与不确定感，避免直白解释。', 1, 2),
+  ('00000000-0000-4000-8000-000000000004', '轻松幽默', '诙谐吐槽，不破剧情张力', '语调轻松诙谐，允许吐槽与俏皮比喻，但不破坏剧情张力，严肃场景收敛。', 1, 3);
+
+INSERT OR IGNORE INTO skill (id, name, description, prompt, builtin, sort_order) VALUES
+  ('00000000-0000-4000-8000-00000000101', '对话自然', '口语化、有角色区分度', '写对话时口语化、有个性区分度，避免书面腔；不同角色的语气、用词习惯要有差异。', 1, 0),
+  ('00000000-0000-4000-8000-00000000102', '画面感', '具体动作与环境细节', '多用具体动作、环境细节与五感描写，少用抽象总结性语句，让读者“看见”场景。', 1, 1),
+  ('00000000-0000-4000-8000-00000000103', '情绪铺垫', '爆发前先蓄势', '关键情绪爆发前先铺垫细节与小事，避免直白宣告情绪，让情绪有来处。', 1, 2),
+  ('00000000-0000-4000-8000-00000000104', '钩子结尾', '章末留悬念', '章末留下悬念或反转钩子，驱动读者继续阅读，但避免生硬的“欲知后事”式断章。', 1, 3),
+  ('00000000-0000-4000-8000-00000000105', '打斗场面', '节奏与攻防逻辑', '战斗描写注重节奏与空间感，短句加快节奏，交代攻防逻辑与代价，而非罗列招式名。', 1, 4),
+  ('00000000-0000-4000-8000-00000000106', '去 AI 腔', '避免套路化表达', '避免“仿佛在诉说”“空气中弥漫着”“不禁”等套路化表达与过度排比，用平实自然的语言。', 1, 5);
 `
 
 /** 获取（并按需初始化）SQLite 单例连接 */
@@ -78,6 +127,7 @@ export function getDatabase(): Database.Database {
   db = new Database(join(dir, 'easywrite.db'))
   db.pragma('journal_mode = WAL')
   db.exec(SCHEMA)
+  db.exec(SEEDS)
   // 幂等迁移：CREATE TABLE IF NOT EXISTS 不会给已存在的表补列，旧库需手动补 outline_node.chapter_id
   migrateOutlineChapterId(db)
   return db

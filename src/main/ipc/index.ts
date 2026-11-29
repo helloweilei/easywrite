@@ -15,17 +15,30 @@ import {
   createOutlineNodeSchema,
   createProjectSchema,
   createWorldSectionSchema,
+  expandCharacterSchema,
+  expandWorldSectionSchema,
+  exportBookSchema,
+  exportChapterSchema,
+  importChaptersSchema,
+  contextPreviewSchema,
   modelIdSchema,
+  moveOutlineSchema,
   outlineCreateChapterSchema,
   outlineNodeIdSchema,
   pipelineRunSchema,
   projectIdSchema,
+  restoreChapterVersionSchema,
   reorderOutlineSchema,
   rewriteSchema,
   saveChapterSchema,
+  saveChapterVersionSchema,
   saveCharacterSchema,
   saveModelSchema,
   saveOutlineNodeSchema,
+  saveSkillSchema,
+  saveStylePresetSchema,
+  skillIdSchema,
+  stylePresetIdSchema,
   saveWorldSectionSchema,
   worldSectionIdSchema
 } from '@shared/ipc-schema'
@@ -40,6 +53,11 @@ import {
 } from '../services/generation'
 import { generateOutlineOnly, runPipeline, stopPipeline } from '../pipeline/auto'
 import { testConnection } from '../llm/client'
+import { expandCharacter, expandWorldSection } from '../services/expand'
+import { getContextPreview } from '../services/context'
+import { exportBook, exportChapter, importChapters } from '../services/bookio'
+import * as versionRepo from '../db/chapter-version.repo'
+import * as promptRepo from '../db/prompt-block.repo'
 import type { IpcResult } from '@shared/types'
 
 /**
@@ -99,16 +117,31 @@ export function registerIpcHandlers(): void {
   })
 
   // 生成/续写/改写：后台流式执行，立即返回；结果通过 chapter:* 事件推送
-  handle(IPC_CHANNELS.chapter.generate, chapterActionSchema, ({ projectId, chapterId }) => {
-    void generateChapter(projectId, chapterId).catch(() => {})
+  handle(IPC_CHANNELS.chapter.generate, chapterActionSchema, ({ projectId, chapterId, options }) => {
+    void generateChapter(projectId, chapterId, options).catch(() => {})
   })
-  handle(IPC_CHANNELS.chapter.continue, chapterActionSchema, ({ projectId, chapterId }) => {
-    void continueChapter(projectId, chapterId).catch(() => {})
+  handle(IPC_CHANNELS.chapter.continue, chapterActionSchema, ({ projectId, chapterId, options }) => {
+    void continueChapter(projectId, chapterId, options).catch(() => {})
   })
-  handle(IPC_CHANNELS.chapter.rewrite, rewriteSchema, ({ projectId, chapterId, instruction, selection }) => {
-    void rewriteChapter(projectId, chapterId, instruction, selection).catch(() => {})
+  handle(IPC_CHANNELS.chapter.rewrite, rewriteSchema, ({ projectId, chapterId, instruction, selection, options }) => {
+    void rewriteChapter(projectId, chapterId, instruction, selection, options).catch(() => {})
   })
   handle(IPC_CHANNELS.chapter.stop, chapterIdSchema, (chapterId) => stopGeneration(chapterId))
+
+  // ---------- 章节版本历史 ----------
+  handle(IPC_CHANNELS.chapter.versions, chapterIdSchema, (chapterId) =>
+    versionRepo.listVersions(chapterId)
+  )
+  handle(IPC_CHANNELS.chapter.saveVersion, saveChapterVersionSchema, ({ chapterId, source }) => {
+    const version = versionRepo.createVersion(chapterId, source ?? 'manual')
+    broadcast(IPC_EVENTS.chapterChanged, { chapterId })
+    return version
+  })
+  handle(IPC_CHANNELS.chapter.restoreVersion, restoreChapterVersionSchema, ({ versionId }) => {
+    const chapter = versionRepo.restoreVersion(versionId)
+    broadcast(IPC_EVENTS.chapterChanged, { chapterId: chapter.id })
+    return chapter
+  })
 
   // ---------- 大纲 ----------
   handle(IPC_CHANNELS.outline.get, projectIdSchema, (projectId) => outlineRepo.getOutline(projectId))
@@ -137,6 +170,12 @@ export function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.outline.createChapter, outlineCreateChapterSchema, ({ projectId, nodeId }) =>
     createChapterFromOutline(projectId, nodeId)
   )
+  // 拖拽排序：移动节点到新父节点下的指定下标
+  handle(IPC_CHANNELS.outline.move, moveOutlineSchema, (input) => {
+    const node = outlineRepo.moveOutlineNode(input)
+    broadcast(IPC_EVENTS.outlineChanged, { projectId: node.projectId })
+    return node
+  })
 
   // ---------- 世界观 ----------
   handle(IPC_CHANNELS.world.get, projectIdSchema, (projectId) => contentRepo.getWorld(projectId))
@@ -155,6 +194,10 @@ export function registerIpcHandlers(): void {
     contentRepo.deleteWorldSection(id)
     broadcast(IPC_EVENTS.worldChanged, { projectId: section.projectId })
   })
+  // AI 扩写单条设定：同步等待（体量小），完成后已广播 worldChanged
+  handle(IPC_CHANNELS.world.expand, expandWorldSectionSchema, ({ id, instruction }) =>
+    expandWorldSection(id, instruction)
+  )
 
   // ---------- 角色 ----------
   handle(IPC_CHANNELS.character.list, projectIdSchema, (projectId) =>
@@ -174,6 +217,51 @@ export function registerIpcHandlers(): void {
     const character = contentRepo.getCharacter(id)
     contentRepo.deleteCharacter(id)
     broadcast(IPC_EVENTS.charactersChanged, { projectId: character.projectId })
+  })
+  // AI 扩写角色人设：完成后已广播 charactersChanged
+  handle(IPC_CHANNELS.character.expand, expandCharacterSchema, ({ id, instruction }) =>
+    expandCharacter(id, instruction)
+  )
+
+  // ---------- 文风预设 / 写作技能 ----------
+  handle(IPC_CHANNELS.style.list, z.undefined(), () => promptRepo.listStyles())
+  handle(IPC_CHANNELS.style.save, saveStylePresetSchema, (input) => {
+    const style = promptRepo.saveStyle(input)
+    broadcast(IPC_EVENTS.styleChanged)
+    return style
+  })
+  handle(IPC_CHANNELS.style.remove, stylePresetIdSchema, (id) => {
+    promptRepo.deleteStyle(id)
+    broadcast(IPC_EVENTS.styleChanged)
+  })
+
+  handle(IPC_CHANNELS.skill.list, z.undefined(), () => promptRepo.listSkills())
+  handle(IPC_CHANNELS.skill.save, saveSkillSchema, (input) => {
+    const skill = promptRepo.saveSkill(input)
+    broadcast(IPC_EVENTS.skillChanged)
+    return skill
+  })
+  handle(IPC_CHANNELS.skill.remove, skillIdSchema, (id) => {
+    promptRepo.deleteSkill(id)
+    broadcast(IPC_EVENTS.skillChanged)
+  })
+
+  // ---------- 上下文预览 ----------
+  handle(IPC_CHANNELS.context.preview, contextPreviewSchema, ({ projectId, chapterId }) =>
+    getContextPreview(projectId, chapterId)
+  )
+
+  // ---------- 导出 / 导入 ----------
+  handle(IPC_CHANNELS.export.book, exportBookSchema, ({ projectId, format }) =>
+    exportBook(projectId, format)
+  )
+  handle(IPC_CHANNELS.export.chapter, exportChapterSchema, ({ chapterId, format }) =>
+    exportChapter(chapterId, format)
+  )
+  handle(IPC_CHANNELS.import.chapters, importChaptersSchema, async ({ projectId }) => {
+    const created = await importChapters(projectId)
+    if (created && created.length > 0) broadcast(IPC_EVENTS.chapterChanged, {})
+    return created
   })
 
   // ---------- 一键托管流水线 ----------
