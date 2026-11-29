@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 
-// 应用级视图：首页 / 世界观 / 角色 / 章节 / 大纲 / 一键托管 / 设置
+// 应用级视图：首页 / 世界观 / 角色 / 章节 / 大纲 / 一键托管 / 技能 / 设置
 export type AppView =
   | 'home'
   | 'world'
@@ -8,6 +8,7 @@ export type AppView =
   | 'chapters'
   | 'outline'
   | 'pipeline'
+  | 'skills'
   | 'settings'
 
 interface AppState {

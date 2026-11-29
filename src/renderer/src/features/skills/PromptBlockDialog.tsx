@@ -11,7 +11,7 @@ import {
   DialogTitle
 } from '@renderer/components/ui/dialog'
 import { unwrap } from '@renderer/lib/ipc'
-import type { Skill, StylePreset } from '@shared/types'
+import type { Skill } from '@shared/types'
 
 type PromptBlock = Pick<Skill, 'id' | 'name' | 'description' | 'prompt' | 'isBuiltin'>
 

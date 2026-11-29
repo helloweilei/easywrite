@@ -415,10 +415,13 @@ export function ChapterWorkspace() {
 
       {/* 阅读 / 编辑区 + 可选上下文面板 */}
       <div className="flex min-w-0 flex-1">
-        <div className="flex min-w-0 flex-1 flex-col">
+        {/* overflow-hidden 兜底：任何子元素意外超出列宽时被裁切，而不是画到右侧面板上；
+            最小宽度保证工具栏仍有可用空间，空间不足时由右侧面板收缩让位 */}
+        <div className="flex min-w-[280px] flex-1 flex-col overflow-hidden">
         {currentId ? (
           <>
-            <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2">
+            {/* 第一层：章节序号 / 标题 / 状态与主操作。空间不足时在本行内折行，不溢出列宽 */}
+            <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-2">
               <span className="shrink-0 text-sm font-medium text-muted-foreground">
                 第 {currentNumber} 章
               </span>
@@ -427,19 +430,71 @@ export function ChapterWorkspace() {
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="章节标题"
-                  className="max-w-[200px]"
+                  className="h-8 min-w-0 max-w-[180px] flex-1"
                 />
               ) : (
-                <span className="truncate font-medium">{title || '未命名章节'}</span>
+                <span className="min-w-0 flex-1 truncate font-medium">{title || '未命名章节'}</span>
               )}
-              <div className="ml-auto flex items-center gap-2">
+              {/* 不设 shrink-0：窄列时整组折到下一行，避免横向溢出压到上下文面板 */}
+              <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
                 {saved && <span className="text-xs text-success">已保存</span>}
                 {notice && (
-                  <span className="max-w-[280px] truncate text-xs text-success" title={notice}>
+                  <span className="max-w-[240px] truncate text-xs text-success" title={notice}>
                     {notice}
                   </span>
                 )}
-                <span className="text-xs text-muted-foreground">{countWords(content)} 字</span>
+                <span className="text-xs tabular-nums text-muted-foreground">
+                  {countWords(content)} 字
+                </span>
+                {streaming ? (
+                  <Button size="sm" variant="danger" title="停止当前 AI 生成" onClick={stop}>
+                    <Square size={14} /> 停止
+                  </Button>
+                ) : editing ? (
+                  <>
+                    <Button size="sm" variant="ghost" title="放弃未保存的修改" onClick={cancelEdit}>
+                      <X size={14} /> 取消
+                    </Button>
+                    <Button size="sm" title="保存标题与正文" onClick={() => void saveEdit()}>
+                      <Check size={14} /> 保存
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button
+                      size="sm"
+                      variant={contextOpen ? 'secondary' : 'ghost'}
+                      title="查看并裁剪 AI 生成时注入的上下文"
+                      onClick={() => setContextOpen((v) => !v)}
+                    >
+                      <PanelRight size={14} /> 上下文
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      title="版本历史与回滚"
+                      onClick={() => setHistoryOpen(true)}
+                    >
+                      <History size={14} /> 历史
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      title="手动编辑标题与正文"
+                      onClick={startEdit}
+                    >
+                      <Pencil size={14} /> 编辑
+                    </Button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* 第二层：AI 生成工具条，仅编辑态出现；分组用分隔线区隔，避免与主操作混在一行 */}
+            {editing && !streaming && (
+              <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-4 py-1.5">
+                <span className="text-xs text-muted-foreground">AI 生成</span>
+                <span className="h-4 w-px bg-border" />
                 <Button
                   size="sm"
                   variant={contextOpen ? 'secondary' : 'ghost'}
@@ -456,59 +511,37 @@ export function ChapterWorkspace() {
                 >
                   <History size={14} /> 历史
                 </Button>
-                {streaming ? (
-                  <Button size="sm" variant="danger" title="停止当前 AI 生成" onClick={stop}>
-                    <Square size={14} /> 停止
-                  </Button>
-                ) : editing ? (
-                  <>
-                    <GenerationSettings
-                      stylePresetId={stylePresetId}
-                      onStyleChange={setStylePresetId}
-                      skillIds={skillIds}
-                      onSkillToggle={toggleSkill}
-                    />
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button size="sm" variant="outline" title="AI 生成 / 续写 / 改写">
-                          <Sparkles size={14} /> 扩展工具
-                          <ChevronDown size={12} />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem onClick={() => setGenerateOpen(true)}>
-                          <Sparkles size={14} /> 生成整章
-                          <span className="ml-auto text-xs text-muted-foreground">覆盖正文</span>
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => setContinueOpen(true)}>
-                          <PenLine size={14} /> 续写
-                          <span className="ml-auto text-xs text-muted-foreground">末尾接着写</span>
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => setRewriteOpen(true)}>
-                          <RefreshCw size={14} /> 改写
-                          <span className="ml-auto text-xs text-muted-foreground">按要求重写</span>
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                    <Button size="sm" variant="ghost" title="放弃未保存的修改" onClick={cancelEdit}>
-                      <X size={14} /> 取消
+                <span className="h-4 w-px bg-border" />
+                <GenerationSettings
+                  stylePresetId={stylePresetId}
+                  onStyleChange={setStylePresetId}
+                  skillIds={skillIds}
+                  onSkillToggle={toggleSkill}
+                />
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button size="sm" variant="outline" title="AI 生成 / 续写 / 改写">
+                      <Sparkles size={14} /> 扩展工具
+                      <ChevronDown size={12} />
                     </Button>
-                    <Button size="sm" title="保存标题与正文" onClick={() => void saveEdit()}>
-                      <Check size={14} /> 保存
-                    </Button>
-                  </>
-                ) : (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    title="手动编辑标题与正文"
-                    onClick={startEdit}
-                  >
-                    <Pencil size={14} /> 编辑
-                  </Button>
-                )}
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start">
+                    <DropdownMenuItem onClick={() => setGenerateOpen(true)}>
+                      <Sparkles size={14} /> 生成整章
+                      <span className="ml-auto text-xs text-muted-foreground">覆盖正文</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => setContinueOpen(true)}>
+                      <PenLine size={14} /> 续写
+                      <span className="ml-auto text-xs text-muted-foreground">末尾接着写</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => setRewriteOpen(true)}>
+                      <RefreshCw size={14} /> 改写
+                      <span className="ml-auto text-xs text-muted-foreground">按要求重写</span>
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
-            </div>
+            )}
             {error && <p className="px-4 py-2 text-sm text-destructive">{error}</p>}
             {streaming && (
               <p className="px-4 py-1 text-xs text-muted-foreground">

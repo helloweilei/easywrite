@@ -9,9 +9,10 @@ import {
 } from '@renderer/components/ui/dropdown-menu'
 import { Button } from '@renderer/components/ui/button'
 import { unwrap } from '@renderer/lib/ipc'
+import { cn } from '@renderer/lib/utils'
 import { IPC_EVENTS } from '@shared/ipc-channels'
 import type { Skill, StylePreset } from '@shared/types'
-import { PromptBlockDialog, type PromptBlock } from './PromptBlockDialog'
+import { PromptBlockDialog, type PromptBlock } from '@renderer/features/skills/PromptBlockDialog'
 
 interface GenerationSettingsProps {
   /** 当前选中的文风预设 id；null = 不指定（默认作家口吻） */
@@ -88,26 +89,26 @@ export function GenerationSettings({
               <Palette size={14} /> 文风{currentStyle ? `：${currentStyle.name}` : ''}
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start">
+          <DropdownMenuContent align="start" className="w-60">
+            <p className="px-2 py-1 text-xs text-muted-foreground">单选 · 选中后自动关闭</p>
             <DropdownMenuItem onClick={() => onStyleChange(null)}>
-              {!currentStyle && <Check size={14} />}
-              <span className={!currentStyle ? 'ml-0' : 'ml-[22px]'}>默认（不指定）</span>
+              <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+                {!currentStyle && <Check size={14} />}
+              </span>
+              <span className="truncate">默认（不指定）</span>
             </DropdownMenuItem>
             {styles.map((style) => (
               <DropdownMenuItem key={style.id} onClick={() => onStyleChange(style.id)}>
-                {style.id === stylePresetId ? (
-                  <Check size={14} className="shrink-0" />
-                ) : (
-                  <span className="w-[14px] shrink-0" />
-                )}
+                <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+                  {style.id === stylePresetId && <Check size={14} />}
+                </span>
                 <span className="truncate">{style.name}</span>
-                {style.isBuiltin ? (
-                  <span className="ml-auto text-xs text-muted-foreground">内置</span>
-                ) : (
+                {!style.isBuiltin && (
                   <span className="ml-auto flex shrink-0 items-center gap-1">
                     <Pencil
                       size={13}
                       className="text-muted-foreground"
+                      onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation()
                         setEditing({ kind: 'style', target: style })
@@ -116,6 +117,7 @@ export function GenerationSettings({
                     <Trash2
                       size={13}
                       className="text-destructive"
+                      onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation()
                         void removeBlock('style', style.id)
@@ -140,27 +142,41 @@ export function GenerationSettings({
               {skillIds.length > 0 ? `（${skillIds.length}）` : ''}
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start">
+          <DropdownMenuContent align="start" className="w-64">
+            {/* 多选不再关闭菜单：onSelect 阻止默认收起，可连续勾选多个技能 */}
+            <p className="px-2 py-1 text-xs text-muted-foreground">
+              可多选组合 · 选择后菜单保持打开
+            </p>
             {skills.length === 0 && (
               <p className="px-2 py-1.5 text-xs text-muted-foreground">暂无技能</p>
             )}
             {skills.map((skill) => (
-              <DropdownMenuItem key={skill.id} onClick={() => onSkillToggle(skill.id)}>
-                {skillIds.includes(skill.id) ? (
-                  <Check size={14} className="shrink-0" />
-                ) : (
-                  <span className="w-[14px] shrink-0" />
-                )}
+              <DropdownMenuItem
+                key={skill.id}
+                onSelect={(event) => {
+                  event.preventDefault()
+                  onSkillToggle(skill.id)
+                }}
+              >
+                <span
+                  className={cn(
+                    'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border',
+                    skillIds.includes(skill.id)
+                      ? 'border-primary bg-primary text-primary-foreground'
+                      : 'border-input'
+                  )}
+                >
+                  {skillIds.includes(skill.id) && <Check size={10} />}
+                </span>
                 <span className="truncate" title={skill.description || skill.name}>
                   {skill.name}
                 </span>
-                {skill.isBuiltin ? (
-                  <span className="ml-auto text-xs text-muted-foreground">内置</span>
-                ) : (
+                {!skill.isBuiltin && (
                   <span className="ml-auto flex shrink-0 items-center gap-1">
                     <Pencil
                       size={13}
                       className="text-muted-foreground"
+                      onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation()
                         setEditing({ kind: 'skill', target: skill })
@@ -169,6 +185,7 @@ export function GenerationSettings({
                     <Trash2
                       size={13}
                       className="text-destructive"
+                      onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation()
                         void removeBlock('skill', skill.id)

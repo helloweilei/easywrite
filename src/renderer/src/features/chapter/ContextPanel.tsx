@@ -80,7 +80,14 @@ export function ContextPanel({ projectId, chapterId, selection, onChange, classN
   const isSummaryChecked = () => selection?.includeSummary ?? true
 
   return (
-    <aside className={cn('flex w-72 shrink-0 flex-col border-l border-border', className)}>
+    <aside
+      className={cn(
+        // shrink 让面板在窄窗口下先收缩，避免把编辑列挤到无法使用；
+        // bg-background 保证面板不透明，下方内容不会“透”出来
+        'flex w-64 min-w-[204px] shrink flex-col border-l border-border bg-background',
+        className
+      )}
+    >
       <div className="flex items-center justify-between border-b border-border px-3 py-2">
         <span className="text-sm font-medium">上下文注入</span>
         <button

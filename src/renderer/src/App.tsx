@@ -9,6 +9,7 @@ import { OutlineView } from './features/outline/OutlineView'
 import { PipelineView } from './features/pipeline/PipelineView'
 import { WorldView } from './features/world/WorldView'
 import { CharactersView } from './features/characters/CharactersView'
+import { SkillsView } from './features/skills/SkillsView'
 
 export default function App() {
   const theme = useThemeStore((s) => s.theme)
@@ -27,6 +28,8 @@ export default function App() {
     <Layout>
       {view === 'home' && <ProjectHome />}
       {view === 'settings' && <ModelSettings />}
+      {/* 技能/文风是全局能力，不依赖具体项目 */}
+      {view === 'skills' && <SkillsView />}
       {inProject && view === 'world' && <WorldView />}
       {inProject && view === 'characters' && <CharactersView />}
       {inProject && view === 'chapters' && <ChapterWorkspace />}
