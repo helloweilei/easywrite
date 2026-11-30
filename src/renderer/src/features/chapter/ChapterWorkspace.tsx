@@ -29,7 +29,7 @@ export function ChapterWorkspace() {
   return (
     <div className="flex h-full">
       <ChapterList
-        chapters={chapter.list}
+        groups={chapter.groups}
         currentId={chapter.currentId}
         onOpen={(id) => void chapter.open(id)}
         onManualCreate={(title) => chapter.create(title)}

@@ -1,4 +1,4 @@
-import { broadcast } from '../events'
+import { broadcast } from '../utils/events'
 import { IPC_EVENTS } from '@shared/ipc-channels'
 import { streamChat } from '../llm/client'
 import { getActiveModel } from '../db/model.repo'

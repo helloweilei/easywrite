@@ -1,4 +1,4 @@
-import { broadcast } from '../events'
+import { broadcast } from '../utils/events'
 import { IPC_EVENTS } from '@shared/ipc-channels'
 import { streamChat } from '../llm/client'
 import { getActiveModel } from '../db/model.repo'
@@ -175,11 +175,21 @@ export async function createChapterFromOutline(
   if (node.type !== 'chapter') throw new Error('只有章节级大纲节点可以创建章节')
 
   let chapterId = node.chapterId
+  // 历史数据可能残留指向已删章节的关联：读不到就当作未关联，重建章节并覆盖关联
+  if (chapterId) {
+    try {
+      chapterRepo.getChapter(chapterId)
+    } catch {
+      chapterId = null
+    }
+  }
+
   if (!chapterId) {
     const chapter = chapterRepo.createChapter({ projectId, title: node.title })
     chapterId = chapter.id
     outlineRepo.linkChapter(nodeId, chapterId)
     broadcast(IPC_EVENTS.outlineChanged, { projectId })
+    broadcast(IPC_EVENTS.chapterChanged, { chapterId })
   }
 
   return chapterId

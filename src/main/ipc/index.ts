@@ -1,6 +1,6 @@
 import { ipcMain } from 'electron'
 import { z, type ZodTypeAny } from 'zod'
-import { broadcast } from '../events'
+import { broadcast } from '../utils/events'
 import * as projectRepo from '../db/project.repo'
 import * as chapterRepo from '../db/chapter.repo'
 import * as outlineRepo from '../db/outline.repo'
@@ -54,6 +54,7 @@ import {
 } from '../services/generation'
 import { generateOutlineOnly, runPipeline, stopPipeline } from '../pipeline/auto'
 import { createChapterWithOutline } from '../services/chapter-plan'
+import { linkChaptersByTitle } from '../services/outline-link'
 import { testConnection } from '../llm/client'
 import { expandCharacter, expandWorldSection } from '../services/expand'
 import { getContextPreview } from '../services/context'
@@ -119,6 +120,10 @@ export function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.chapter.save, saveChapterSchema, (input) => chapterRepo.saveChapter(input))
   handle(IPC_CHANNELS.chapter.remove, chapterIdSchema, (id) => {
     chapterRepo.deleteChapter(id)
+    // 章节删除后必须解绑大纲节点，否则大纲页会残留指向已删章节的「前往章节」
+    for (const projectId of outlineRepo.unlinkChapter(id)) {
+      broadcast(IPC_EVENTS.outlineChanged, { projectId })
+    }
     broadcast(IPC_EVENTS.chapterChanged, { chapterId: id })
   })
 
@@ -150,7 +155,12 @@ export function registerIpcHandlers(): void {
   })
 
   // ---------- 大纲 ----------
-  handle(IPC_CHANNELS.outline.get, projectIdSchema, (projectId) => outlineRepo.getOutline(projectId))
+  handle(IPC_CHANNELS.outline.get, projectIdSchema, (projectId) => {
+    // 打开大纲前补齐「章节 ↔ 大纲节点」关联：手动/流水线建的章节不会自动写关联，
+    // 缺这一步会让已有正文的章节在大纲页仍显示「创建章节」
+    linkChaptersByTitle(projectId)
+    return outlineRepo.getOutline(projectId)
+  })
   handle(IPC_CHANNELS.outline.generate, projectIdSchema, async (projectId) => {
     await generateOutlineOnly(projectId)
   })

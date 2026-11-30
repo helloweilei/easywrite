@@ -3,7 +3,7 @@ import { persist } from 'zustand/middleware'
 
 // 聊天面板宽度约束：防止拖得过窄看不清或过宽挤压工作区
 export const CHAT_MIN_WIDTH = 260
-export const CHAT_MAX_WIDTH = 560
+export const CHAT_MAX_WIDTH = 1200
 export const CHAT_DEFAULT_WIDTH = 320
 
 interface LayoutState {

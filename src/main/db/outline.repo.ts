@@ -227,3 +227,22 @@ export function moveOutlineNode(input: MoveOutlineInput): OutlineNode {
 export function linkChapter(nodeId: string, chapterId: string): void {
   getDatabase().prepare('UPDATE outline_node SET chapter_id = ? WHERE id = ?').run(chapterId, nodeId)
 }
+
+/** 解除单个节点的章节关联：用于清理指向已删除章节的悬空引用 */
+export function unlinkChapterNode(nodeId: string): void {
+  getDatabase().prepare('UPDATE outline_node SET chapter_id = NULL WHERE id = ?').run(nodeId)
+}
+
+/**
+ * 解除某个章节与所有大纲节点的关联（章节被删除时调用）。
+ * 表上没有外键级联，必须显式清理，否则大纲页会残留指向已删除章节的「前往章节」。
+ * 返回受影响的项目 id 列表，供调用方决定广播范围。
+ */
+export function unlinkChapter(chapterId: string): string[] {
+  const db = getDatabase()
+  const rows = db
+    .prepare('SELECT DISTINCT project_id FROM outline_node WHERE chapter_id = ?')
+    .all(chapterId) as { project_id: string }[]
+  db.prepare('UPDATE outline_node SET chapter_id = NULL WHERE chapter_id = ?').run(chapterId)
+  return rows.map((row) => row.project_id)
+}

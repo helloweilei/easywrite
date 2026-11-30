@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useState,
   type Dispatch,
   type SetStateAction
@@ -8,7 +9,8 @@ import {
 import { IPC_EVENTS } from '@shared/ipc-channels'
 import { unwrap } from '@renderer/lib/ipc'
 import { useAppStore } from '@renderer/store/app'
-import type { Chapter, ChapterWithOutlineResult } from '@shared/types'
+import { groupChaptersByVolume, type ChapterGroup } from '@shared/chapter-groups'
+import type { Chapter, ChapterWithOutlineResult, OutlineNode } from '@shared/types'
 import type { ExportFormat } from '../chapter-types'
 import { useChapterFeedback } from './use-chapter-feedback'
 import { useChapterIo } from './use-chapter-io'
@@ -17,6 +19,8 @@ const UNTITLED_CHAPTER = '未命名章节'
 
 export interface ChapterDocumentController {
   list: Chapter[]
+  /** 按大纲的卷/章结构分组后的列表（无卷时全部归入「默认卷」） */
+  groups: ChapterGroup[]
   currentId: string | null
   currentNumber: number
   title: string
@@ -61,6 +65,8 @@ export function useChapterDocument(projectId: string | null): ChapterDocumentCon
   const [content, setContent] = useState('')
   const [editing, setEditing] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // 大纲节点只用于把章节按卷分组；读不到时退化为「默认卷」，不阻塞章节浏览
+  const [outlineNodes, setOutlineNodes] = useState<OutlineNode[]>([])
 
   const { saved, notice, flashSaved, flashNotice } = useChapterFeedback()
 
@@ -76,6 +82,27 @@ export function useChapterDocument(projectId: string | null): ChapterDocumentCon
     setChapters(list)
     return list
   }, [projectId])
+
+  const loadOutline = useCallback(async () => {
+    if (!projectId) return
+    try {
+      setOutlineNodes(unwrap(await window.api.outline.get(projectId)))
+    } catch {
+      setOutlineNodes([])
+    }
+  }, [projectId])
+
+  // 大纲变化（增删卷、关联章节）会影响分组结构，需同步刷新
+  useEffect(() => {
+    void loadOutline()
+    const offOutline = window.api.events.on(IPC_EVENTS.outlineChanged, () => void loadOutline())
+    return offOutline
+  }, [loadOutline])
+
+  const groups = useMemo(
+    () => groupChaptersByVolume(chapters, outlineNodes),
+    [chapters, outlineNodes]
+  )
 
   const open = useCallback(async (id: string, keepEditing = false) => {
     const chapter = unwrap(await window.api.chapter.get(id))
@@ -206,6 +233,7 @@ export function useChapterDocument(projectId: string | null): ChapterDocumentCon
 
   return {
     list: chapters,
+    groups,
     currentId,
     currentNumber: currentId ? chapters.findIndex((item) => item.id === currentId) + 1 : 0,
     title,
