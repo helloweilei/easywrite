@@ -19,6 +19,7 @@ import {
   buildRewriteMessages,
   composeGuidance
 } from '../prompts'
+import { acquireChapterWriteLock } from '../agent/write-lock'
 import type { GenerationOptions } from '@shared/types'
 import type { ChatMessage } from '../llm/client'
 
@@ -73,6 +74,9 @@ async function runStream(
   const controller = new AbortController()
   controllers.set(chapterId, controller)
 
+  // 与 Agent 写工具共用同一把章节写入锁：同一章的生成/改写串行，避免互相覆盖
+  const release = await acquireChapterWriteLock(chapterId)
+
   // AI 即将覆盖/追加正文，先把当前状态存档（内容未变化时 repo 会自动跳过）
   try {
     versionRepo.createVersion(chapterId, 'pre-ai')
@@ -104,6 +108,7 @@ async function runStream(
     broadcast(IPC_EVENTS.chapterError, { chapterId, error: message })
     throw err
   } finally {
+    release()
     controllers.delete(chapterId)
   }
 }

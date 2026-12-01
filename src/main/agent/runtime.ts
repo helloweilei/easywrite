@@ -7,31 +7,58 @@ import { buildToolDefinitions, getTool, type AgentTool, type AgentToolContext } 
 import { truncateToolResult } from './summary'
 import { shouldConfirm } from './policy'
 import {
+  buildFinishToolDefinition,
   buildReactInstruction,
+  FINISH_TOOL_NAME,
   isToolsUnsupportedError,
   looksLikeToolCallLeak,
-  looksLikeUnfinishedPlan,
   nativeTurn,
   reactTurn,
+  tryParseDsmlToolCalls,
+  tryParseJsonToolCall,
+  tryParseXmlToolCalls,
+  stripProtocolMarkup,
   type AgentModelTurn,
   type ParsedToolCall
 } from './protocol'
 import type { AgentMessage } from '../llm/client'
-import type { AgentTrustScope } from '@shared/types'
+import type { AgentConfirmDecision, AgentTrustScope } from '@shared/types'
 
 // 单任务运行约束：默认最多 12 步；单步超时与 token 预算在后续迭代接入（先保证取消与步数上限）
 const MAX_STEPS = 12
 // 标记泄漏纠正重试上限：防止「纠正 -> 再泄漏」死循环
 const MAX_LEAK_RETRIES = 2
-// 「只说计划不发起调用」的纠正重试上限：超过则把最后一次文本作为最终答复结束
+// 「回复未包含函数调用」的提醒重试上限：超过则把最后一次文本作为最终答复兜底结束。
+// 显式结束约定下，不发起调用一律视为未完成——不再按措辞猜测文本是计划还是答复
 const MAX_PLAN_RETRIES = 2
 
 /** 进行中的任务：taskId -> AbortController，供 agent.stop 中止 */
 const registry = new Map<string, AbortController>()
 
-/** 中止指定任务：会触发 fetch abort，运行时捕获后把任务标记为 cancelled */
+/** 挂起等待确认的步骤：stepId -> 所属任务与唤醒函数 */
+const pendingConfirms = new Map<
+  string,
+  { taskId: string; resolve: (decision: AgentConfirmDecision) => void }
+>()
+
+/** 中止指定任务：触发 fetch abort，并唤醒其挂起的确认（按拒绝处理）避免任务卡死 */
 export function stopAgentTask(taskId: string): void {
   registry.get(taskId)?.abort()
+  for (const [stepId, pending] of pendingConfirms) {
+    if (pending.taskId === taskId) {
+      pending.resolve('reject')
+      pendingConfirms.delete(stepId)
+    }
+  }
+}
+
+/** 用户对确认卡做出决策：唤醒挂起的步骤（apply / reject / trust） */
+export function confirmAgentStep(stepId: string, decision: AgentConfirmDecision): void {
+  const pending = pendingConfirms.get(stepId)
+  if (pending) {
+    pendingConfirms.delete(stepId)
+    pending.resolve(decision)
+  }
 }
 
 function emitTask(taskId: string, status: string, steps: number, error?: string | null): void {
@@ -50,6 +77,8 @@ export async function runAgentTask(projectId: string, goal: string): Promise<voi
 
   const model = getActiveModel()
   const tools = buildToolDefinitions()
+  // finish 工具只出现在 native 模式的 tools 参数里（react 模式用 {"final":...} 显式结束，无需它）
+  const toolsWithFinish = [...tools, buildFinishToolDefinition()]
   const messages: AgentMessage[] = [
     { role: 'system', content: buildAgentSystemPrompt(projectId) },
     { role: 'user', content: goal }
@@ -60,6 +89,8 @@ export async function runAgentTask(projectId: string, goal: string): Promise<voi
   let stepCount = 0
   let leakRetries = 0
   let planRetries = 0
+  // 任务级信任范围：用户点「本任务内信任」后置为 write，后续 write 步骤跳过确认
+  let trustScope: AgentTrustScope = 'none'
 
   try {
     emitTask(task.id, 'running', 0)
@@ -74,16 +105,35 @@ export async function runAgentTask(projectId: string, goal: string): Promise<voi
         throw new Error(`已达单任务最大步数（${MAX_STEPS}），请拆分为更小的任务`)
       }
 
-      // 原生模式流式转发助手文字；react 模式输出 JSON 流，不逐字转发（解析出 final 后再广播）
+      // native 模式流式泄漏抑制：伪标记（DSML 等）一旦出现即停止广播，
+      // 避免 UI 把调用标记当正文流式显示。尾部暂缓广播是为覆盖跨分片的泄漏哨兵——
+      // 所有哨兵模式最长为 '</tool_result>'（14 字符），缓冲 16 字符可保证已广播内容不含标记残片
+      const STREAM_TAIL_HOLD = 16
+      let streamed = ''
+      let broadcastLength = 0
+      let leakSuppressed = false
       const onDelta = (delta: string): void => {
-        if (mode === 'native') broadcast(IPC_EVENTS.agentDelta, { taskId: task.id, delta })
+        if (mode !== 'native' || leakSuppressed) return
+        streamed += delta
+        if (looksLikeToolCallLeak(streamed)) {
+          leakSuppressed = true
+          return
+        }
+        const safeEnd = Math.max(0, streamed.length - STREAM_TAIL_HOLD)
+        if (safeEnd > broadcastLength) {
+          broadcast(IPC_EVENTS.agentDelta, {
+            taskId: task.id,
+            delta: streamed.slice(broadcastLength, safeEnd)
+          })
+          broadcastLength = safeEnd
+        }
       }
 
       let turn: AgentModelTurn
       try {
         turn =
           mode === 'native'
-            ? await nativeTurn(model, messages, tools, controller.signal, onDelta)
+            ? await nativeTurn(model, messages, toolsWithFinish, controller.signal, onDelta)
             : await reactTurn(model, messages, controller.signal, onDelta)
       } catch (err) {
         if (controller.signal.aborted) {
@@ -101,52 +151,108 @@ export async function runAgentTask(projectId: string, goal: string): Promise<voi
         throw err
       }
 
+      // 轮次结束且未泄漏：补播被暂缓的尾部，保证 UI 文本与模型完整输出一致
+      if (mode === 'native' && !leakSuppressed && streamed.length > broadcastLength) {
+        broadcast(IPC_EVENTS.agentDelta, {
+          taskId: task.id,
+          delta: streamed.slice(broadcastLength)
+        })
+        broadcastLength = streamed.length
+      }
+
       // 无工具调用且给出结束语 -> 任务完成
       if (turn.toolCalls.length === 0) {
+        // 部分模型把调用意图当普通文本输出（{"thought":...,"tool":...} JSON 形式）而非走 tool_calls：
+        // 解析成功就按真实调用继续执行，避免任务把 JSON 当最终答复提前结束
+        const jsonTurn = tryParseJsonToolCall(turn.content)
+        if (jsonTurn) turn = jsonTurn
+      }
+
+      if (turn.toolCalls.length === 0 && looksLikeToolCallLeak(turn.content)) {
+        // 泄漏文本里往往带着完整调用意图（DSML / XML 两种伪标记形态），
+        // 直接解析成真实调用执行，避免反复纠正重试后把标记垃圾当最终答复结束任务
+        const dsmlTurn = tryParseDsmlToolCalls(turn.content)
+        if (dsmlTurn) {
+          turn = dsmlTurn
+        } else {
+          const xmlTurn = tryParseXmlToolCalls(turn.content)
+          if (xmlTurn) turn = xmlTurn
+        }
+      }
+
+      // 显式结束拆分：finish 是结束信号，answer 参数即最终答复；
+      // 空 answer 视为无效结束，按「未发起调用」走提醒重试
+      const finishCall = turn.toolCalls.find((c) => c.name === FINISH_TOOL_NAME)
+      const finishAnswer =
+        finishCall && typeof finishCall.arguments.answer === 'string'
+          ? finishCall.arguments.answer.trim()
+          : ''
+      const businessCalls = turn.toolCalls.filter((c) => c.name !== FINISH_TOOL_NAME)
+
+      if (businessCalls.length === 0 && !finishAnswer) {
         // 模型可能把内部工具调用标记当文本输出（DSML 伪标记等）而非真正发起调用，
         // 检测到时回喂纠正提示重试，避免把标记垃圾当作最终答复、任务就此「异常终止」
         if (looksLikeToolCallLeak(turn.content) && leakRetries < MAX_LEAK_RETRIES) {
           leakRetries += 1
-          messages.push({ role: 'assistant', content: turn.content })
+          // 回灌剥离后的文本而非原文：大块 <tool_result> 等标记反复注入上下文，
+          // 会让模型把标记当成「上下文里的正常格式」继续模仿，且迅速撑爆上下文
+          messages.push({
+            role: 'assistant',
+            content: stripProtocolMarkup(turn.content) || '（上一条回复为无效标记文本，已省略）'
+          })
           messages.push({
             role: 'user',
             content:
-              '你的上一条回复包含了无效的工具调用标记文本。需要使用工具时请通过函数调用发起；若已可回答，请直接用简体中文给出最终答复，不要输出任何标记。'
+              '你的上一条回复包含了工具协议标记文本（工具调用或工具结果），这是不允许的。工具执行结果由系统返回，不要自行生成或复述；需要数据时请通过函数调用发起；任务完成时请调用 task.finish 工具给出最终答复。不要输出任何标记。'
           })
           continue
         }
-        // 模型只说出下一步计划却未发起调用（如「我需要补读关键字段再作答」）：
-        // 回喂提醒让其真正发起函数调用，避免任务在数据不足时提前结束
-        if (looksLikeUnfinishedPlan(turn.content) && planRetries < MAX_PLAN_RETRIES) {
+        // 根因约定：不发起函数调用一律视为任务未完成，提醒其继续调用或用 task.finish 显式结束。
+        // 不按措辞猜测「是计划还是答复」——计划性表述枚举不完，措辞判断必然漏判
+        if (planRetries < MAX_PLAN_RETRIES) {
           planRetries += 1
-          messages.push({ role: 'assistant', content: turn.content })
+          // 同样剥离协议标记再回灌：此分支的文本也可能混有 <system> 等伪造块
+          messages.push({
+            role: 'assistant',
+            content: stripProtocolMarkup(turn.content) || '（上一条回复无有效内容，已省略）'
+          })
           messages.push({
             role: 'user',
             content:
-              '如果你还需要读取或查询数据才能回答，请现在直接通过函数调用发起下一步工具调用；如果信息已足够，请直接给出完整的最终答复。'
+              '你的回复未包含函数调用，任务不会因此结束。如需继续，请立即发起下一步工具调用；如任务已完成，请调用 task.finish 工具，并在 answer 参数中给出完整的最终答复。'
           })
           continue
         }
-        if (mode === 'react' && turn.content) {
-          broadcast(IPC_EVENTS.agentDelta, { taskId: task.id, delta: turn.content })
+        // 重试耗尽仍带标记：剥离后取剩余正文兜底；若整段都是标记则判定失败，
+        // 宁可明确报错也不把协议垃圾当最终答复展示
+        const finalContent = looksLikeToolCallLeak(turn.content)
+          ? stripProtocolMarkup(turn.content)
+          : turn.content
+        if (!finalContent && looksLikeToolCallLeak(turn.content)) {
+          throw new Error('模型多次输出协议标记文本，未能给出有效答复，请重试或换个说法')
         }
-        messages.push({ role: 'assistant', content: turn.content || null })
+        if (mode === 'react' && finalContent) {
+          broadcast(IPC_EVENTS.agentDelta, { taskId: task.id, delta: finalContent })
+        }
+        messages.push({ role: 'assistant', content: finalContent || null })
         break
       }
 
-      // 记录本轮 assistant 消息（native 模式带上 tool_calls 供协议层回传）
-      messages.push({
-        role: 'assistant',
-        content: turn.content || null,
-        ...(mode === 'native'
-          ? {
-              tool_calls: turn.toolCalls.map(toClientToolCall)
-            }
-          : {})
-      })
+      if (businessCalls.length > 0) {
+        // 记录本轮 assistant 消息（native 模式带上 tool_calls 供协议层回传；finish 不回传，它不是业务调用）
+        messages.push({
+          role: 'assistant',
+          content: turn.content || null,
+          ...(mode === 'native'
+            ? {
+                tool_calls: businessCalls.map(toClientToolCall)
+              }
+            : {})
+        })
+      }
 
       // 逐个执行工具调用
-      for (const call of turn.toolCalls) {
+      for (const call of businessCalls) {
         stepCount += 1
         if (stepCount > MAX_STEPS) {
           throw new Error(`已达单任务最大步数（${MAX_STEPS}），请拆分为更小的任务`)
@@ -169,18 +275,28 @@ export async function runAgentTask(projectId: string, goal: string): Promise<voi
         emitTask(task.id, 'running', stepCount)
         broadcast(IPC_EVENTS.agentStep, { taskId: task.id, step })
 
-        const { resultText, fullResult, status } = await executeCall(
+        const { resultText, fullResult, status, trustScope: nextTrust } = await executeCall(
           task.id,
           projectId,
-          task.trustScope,
+          trustScope,
           tool,
+          step.id,
+          controller.signal,
           call
         )
+        trustScope = nextTrust
         // 完整结果落库（审计与回看），回喂模型的是截断摘要
         const finished = agentRepo.finishStep(step.id, fullResult ?? resultText, status)
         broadcast(IPC_EVENTS.agentStep, { taskId: task.id, step: finished })
 
         messages.push({ role: 'tool', tool_call_id: call.id, content: resultText })
+      }
+
+      if (finishAnswer) {
+        // 显式结束：answer 即最终答复。answer 在调用参数中不经流式回调，需手动广播给 UI
+        broadcast(IPC_EVENTS.agentDelta, { taskId: task.id, delta: finishAnswer })
+        messages.push({ role: 'assistant', content: finishAnswer })
+        break
       }
     }
 
@@ -205,52 +321,79 @@ function toClientToolCall(call: ParsedToolCall): { id: string; name: string; arg
   return { id: call.id, name: call.name, arguments: JSON.stringify(call.arguments) }
 }
 
-/** 执行单个工具调用，返回给模型的摘要文本、落库用完整结果与步骤状态 */
+/** 执行单个工具调用，返回给模型的摘要文本、落库用完整结果、步骤状态与执行后的信任范围 */
 async function executeCall(
   taskId: string,
   projectId: string,
   trustScope: AgentTrustScope,
   tool: AgentTool<unknown> | undefined,
+  stepId: string,
+  signal: AbortSignal,
   call: ParsedToolCall
-): Promise<{ resultText: string; fullResult: string | null; status: 'success' | 'failed' | 'skipped' }> {
+): Promise<{
+  resultText: string
+  fullResult: string | null
+  status: 'success' | 'failed' | 'skipped'
+  trustScope: AgentTrustScope
+}> {
+  const fail = (resultText: string, status: 'failed' | 'skipped' = 'failed') => ({
+    resultText,
+    fullResult: null,
+    status,
+    trustScope
+  })
+
   if (!tool) {
-    return {
-      resultText: `错误：不存在工具「${call.name}」，请从可用工具列表中选择。`,
-      fullResult: null,
-      status: 'failed'
-    }
+    return fail(`错误：不存在工具「${call.name}」，请从可用工具列表中选择。`)
   }
 
   const ctx: AgentToolContext = {
     projectId,
     taskId,
+    stepId,
+    signal,
     recordChange: (change) => agentRepo.recordChange({ taskId, ...change })
   }
 
   try {
     const input = tool.inputSchema.parse(call.arguments)
 
-    // 写/删除工具需确认（迭代 1 未注册，分支预留；迭代 2 接入 agent:confirm 挂起）
+    // 风险判定：read 直接执行；write 依信任；delete 始终确认
     if (shouldConfirm(tool.risk, trustScope)) {
-      return {
-        resultText: `工具「${call.name}」属于写入/删除操作，需要用户确认，该交互将在下一迭代接入。`,
-        fullResult: null,
-        status: 'skipped'
+      const preview = tool.preview ? await tool.preview(input, ctx) : null
+      agentRepo.updateTask(taskId, { status: 'waiting-confirm' })
+      broadcast(IPC_EVENTS.agentConfirm, {
+        taskId,
+        stepId,
+        tool: tool.name,
+        risk: tool.risk,
+        preview
+      })
+      // 挂起等待用户决策（agent.confirm 到达后唤醒）
+      const decision = await new Promise<AgentConfirmDecision>((resolve) => {
+        pendingConfirms.set(stepId, { taskId, resolve })
+      })
+      agentRepo.updateTask(taskId, { status: 'running' })
+
+      if (decision === 'reject') {
+        return fail('用户拒绝执行该操作，请调整方案或停止。', 'skipped')
       }
+      if (decision === 'trust') {
+        trustScope = 'write'
+        agentRepo.updateTask(taskId, { trustScope: 'write' })
+      }
+      // apply / trust 均继续执行
     }
 
     const raw = await tool.run(input, ctx)
     return {
       resultText: truncateToolResult(raw),
       fullResult: raw === undefined ? null : JSON.stringify(raw, null, 2),
-      status: 'success'
+      status: 'success',
+      trustScope
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
-    return {
-      resultText: `工具「${call.name}」执行失败：${message}`,
-      fullResult: null,
-      status: 'failed'
-    }
+    return fail(`工具「${call.name}」执行失败：${message}`)
   }
 }

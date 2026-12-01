@@ -62,8 +62,9 @@ import { exportBook, exportChapter, importChapters } from '../services/bookio'
 import * as versionRepo from '../db/chapter-version.repo'
 import * as promptRepo from '../db/prompt-block.repo'
 import * as agentRepo from '../db/agent.repo'
-import { runAgentTask, stopAgentTask } from '../agent/runtime'
+import { confirmAgentStep, runAgentTask, stopAgentTask } from '../agent/runtime'
 import { registerReadTools } from '../agent/tools/read-tools'
+import { registerWriteTools } from '../agent/tools/write-tools'
 import {
   agentConfirmSchema,
   agentConversationsSchema,
@@ -97,8 +98,9 @@ function handle<TSchema extends ZodTypeAny>(
 }
 
 export function registerIpcHandlers(): void {
-  // Agent 工具注册（幂等）：8 个读工具在阶段 3 迭代 1 接入
+  // Agent 工具注册（幂等）：读工具（迭代 1）+ 写工具（迭代 2）
   registerReadTools()
+  registerWriteTools()
 
   // ---------- 项目 ----------
   handle(IPC_CHANNELS.project.list, z.undefined(), () => projectRepo.listProjects())
@@ -306,8 +308,10 @@ export function registerIpcHandlers(): void {
     void runAgentTask(projectId, goal).catch(() => {})
   })
   handle(IPC_CHANNELS.agent.stop, agentStopSchema, ({ taskId }) => stopAgentTask(taskId))
-  // 确认决策：迭代 1 无写工具、不触发确认，先落空实现；迭代 2 接入挂起唤醒
-  handle(IPC_CHANNELS.agent.confirm, agentConfirmSchema, () => undefined)
+  // 确认决策：唤醒运行时里挂起等待确认的写步骤
+  handle(IPC_CHANNELS.agent.confirm, agentConfirmSchema, ({ stepId, decision }) =>
+    confirmAgentStep(stepId, decision)
+  )
   // 会话与消息持久化在迭代 3 接入，当前返回空集
   handle(IPC_CHANNELS.agent.conversations, agentConversationsSchema, () => [])
   handle(IPC_CHANNELS.agent.messages, agentMessagesSchema, () => [])

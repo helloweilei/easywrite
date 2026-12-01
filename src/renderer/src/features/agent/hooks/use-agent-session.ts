@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { IPC_EVENTS } from '@shared/ipc-channels'
-import type { AgentStep, AgentTaskStatus } from '@shared/types'
+import type { AgentConfirmDecision, AgentStep, AgentTaskStatus } from '@shared/types'
 import { useAppStore } from '@renderer/store/app'
 import { unwrap } from '@renderer/lib/ipc'
+import type { ConfirmPayload } from '../ConfirmDiffCard'
 
-// Agent 会话状态：订阅主进程广播的 agent:delta / agent:step / agent:task，
+// Agent 会话状态：订阅主进程广播的 agent:delta / agent:step / agent:task / agent:confirm，
 // 以时间线形式维护「消息 + 工具调用步骤」，供面板顺序渲染。
 
 export type SessionItem =
@@ -35,6 +36,9 @@ export function useAgentSession() {
   const [status, setStatus] = useState<AgentTaskStatus | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
+  const [pendingConfirm, setPendingConfirm] = useState<ConfirmPayload | null>(null)
+  // 输入框草稿：受控，供「重新编辑已发送消息」回填
+  const [draft, setDraft] = useState('')
   // 用 ref 持有最新 projectId，避免订阅闭包拿到旧值（面板常驻，项目会切换）
   const projectIdRef = useRef(projectId)
   projectIdRef.current = projectId
@@ -77,10 +81,15 @@ export function useAgentSession() {
       if (event.status === 'failed' && event.error) setError(event.error)
     })
 
+    const offConfirm = window.api.events.on(IPC_EVENTS.agentConfirm, (payload) => {
+      setPendingConfirm(payload as ConfirmPayload)
+    })
+
     return () => {
       offDelta()
       offStep()
       offTask()
+      offConfirm()
     }
   }, [])
 
@@ -114,7 +123,34 @@ export function useAgentSession() {
     }
   }, [taskId])
 
+  const decide = useCallback(
+    async (decision: AgentConfirmDecision) => {
+      if (!pendingConfirm) return
+      const { taskId: currentTask, stepId } = pendingConfirm
+      setPendingConfirm(null)
+      try {
+        unwrap(await window.api.agent.confirm({ taskId: currentTask, stepId, decision }))
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
+      }
+    },
+    [pendingConfirm]
+  )
+
   const isRunning = status === 'pending' || status === 'running' || status === 'waiting-confirm'
 
-  return { items, taskId, status, error, sending, isRunning, send, stop }
+  return {
+    items,
+    taskId,
+    status,
+    error,
+    sending,
+    isRunning,
+    pendingConfirm,
+    draft,
+    setDraft,
+    send,
+    stop,
+    decide
+  }
 }

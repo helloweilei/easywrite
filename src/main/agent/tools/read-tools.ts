@@ -54,7 +54,7 @@ export function registerReadTools(): void {
 
   registerTool({
     name: 'chapter.read',
-    description: '读取指定章节的正文。可用 offset/limit 只读一段；返回的 fingerprint 是该段正文的指纹，后续改写该段时需原样带回以校验正文未被改动。',
+    description: '读取指定章节的正文。可用 offset/limit 只读一段；返回的 fingerprint 是整章正文的指纹，后续对该章做任何写入（替换/追加/改写）时都要原样带回，以校验正文在期间未被改动。',
     inputSchema: z.object({
       chapterId: z.string().min(1),
       offset: z.number().int().min(0).optional(),
@@ -76,7 +76,8 @@ export function registerReadTools(): void {
         summary: chapter.summary,
         content,
         length: chapter.content.length,
-        fingerprint: createFingerprint(content)
+        // 指纹始终按整章计算：写工具据此校验正文未被改动，与读取的切片无关
+        fingerprint: createFingerprint(chapter.content)
       }
     }
   })

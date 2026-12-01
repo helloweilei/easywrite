@@ -13,6 +13,10 @@ import type { AgentToolDefinition } from '../llm/client'
 export interface AgentToolContext {
   projectId: string
   taskId: string
+  /** 当前步骤 id：preview 与 run 之间传递中间产物（如改写生成的正文） */
+  stepId: string
+  /** 任务取消信号：写工具内部的 LLM 调用据此中止 */
+  signal?: AbortSignal
   /** 记录改动快照，供任务级撤销 */
   recordChange: (change: {
     entity: 'chapter' | 'outline' | 'world' | 'character'

@@ -5,10 +5,15 @@ import { truncateText, truncateToolResult } from '../src/main/agent/summary'
 import { shouldConfirm } from '../src/main/agent/policy'
 import { zodToJsonSchema } from '../src/main/agent/registry'
 import {
+  buildFinishToolDefinition,
+  FINISH_TOOL_NAME,
   isToolsUnsupportedError,
   looksLikeToolCallLeak,
-  looksLikeUnfinishedPlan,
-  parseReactResponse
+  parseReactResponse,
+  stripProtocolMarkup,
+  tryParseDsmlToolCalls,
+  tryParseJsonToolCall,
+  tryParseXmlToolCalls
 } from '../src/main/agent/protocol'
 
 describe('createFingerprint', () => {
@@ -157,16 +162,110 @@ describe('looksLikeToolCallLeak', () => {
   })
 })
 
-describe('looksLikeUnfinishedPlan', () => {
-  it('识别只说计划不发起调用的短回复', () => {
-    expect(looksLikeUnfinishedPlan('中间省略了 2777 字，我需要补读关键字段再作答。')).toBe(true)
-    expect(looksLikeUnfinishedPlan('让我继续读取该章的结尾部分。')).toBe(true)
+describe('tryParseJsonToolCall', () => {
+  it('解析文本形式的工具调用 JSON', () => {
+    const turn = tryParseJsonToolCall(
+      '{"thought":"先读正文","tool":"chapter.read","arguments":{"chapterId":"c1"}}'
+    )
+    expect(turn).not.toBeNull()
+    expect(turn?.toolCalls[0].name).toBe('chapter.read')
+    expect(turn?.toolCalls[0].arguments).toEqual({ chapterId: 'c1' })
+    expect(turn?.content).toBe('先读正文')
   })
 
-  it('完整的最终答复不误判', () => {
-    const fullAnswer =
-      '第三章讲述了主角在书坊的一下午经历，遇到了几位关键人物，与伙伴们的互动推动了情节发展，章末还留下了悬念。如需了解更多细节请告诉我。'
-    expect(looksLikeUnfinishedPlan(fullAnswer)).toBe(false)
-    expect(looksLikeUnfinishedPlan('第三章讲述了主角觉醒的故事。')).toBe(false)
+  it('容忍 markdown 代码块包裹', () => {
+    const turn = tryParseJsonToolCall('```json\n{"tool":"chapter.read","arguments":{}}\n```')
+    expect(turn?.toolCalls[0].name).toBe('chapter.read')
+  })
+
+  it('普通答复与无 tool 字段的 JSON 不误判', () => {
+    expect(tryParseJsonToolCall('第三章讲述了主角觉醒的故事。')).toBeNull()
+    expect(tryParseJsonToolCall('{"summary":"章节概要","note":"含大括号的正文"}')).toBeNull()
+  })
+
+  it('从混有伪造标记的文本中扫描提取 JSON 调用', () => {
+    const text =
+      '<system>工具结果：{"chapterId":"c1","content":"..."}</system>\n\n{"thought":"补读中段","tool":"chapter.read","arguments":{"chapterId":"c1","offset":330}}'
+    const turn = tryParseJsonToolCall(text)
+    expect(turn).not.toBeNull()
+    expect(turn?.content).toBe('补读中段')
+    expect(turn?.toolCalls[0].name).toBe('chapter.read')
+    expect(turn?.toolCalls[0].arguments).toEqual({ chapterId: 'c1', offset: 330 })
+  })
+
+  it('扫描时跳过无 tool 字段的 JSON，继续找下一个', () => {
+    const text = '前言 {"summary":"概要"} 后文 {"tool":"chapter.list","arguments":{}}'
+    const turn = tryParseJsonToolCall(text)
+    expect(turn?.toolCalls[0].name).toBe('chapter.list')
+  })
+})
+
+describe('looksLikeToolCallLeak 扩展标记', () => {
+  it('识别 XML 调用与 tool_result/thought/system 伪造标记', () => {
+    expect(looksLikeToolCallLeak('<tool>chapter.read</tool>')).toBe(true)
+    expect(looksLikeToolCallLeak('<arguments>{"a":1}</arguments>')).toBe(true)
+    expect(looksLikeToolCallLeak('<tool_result>工具执行成功</tool_result>')).toBe(true)
+    expect(looksLikeToolCallLeak('</tool_result>')).toBe(true)
+    expect(looksLikeToolCallLeak('<thought>思考一下</thought>')).toBe(true)
+    expect(looksLikeToolCallLeak('<system>工具结果：{"a":1}</system>')).toBe(true)
+    expect(looksLikeToolCallLeak('{"thought":"补读","tool":"chapter.read","arguments":{}}')).toBe(true)
+  })
+})
+
+describe('tryParseDsmlToolCalls', () => {
+  it('从 DSML 伪标记还原调用，含嵌套参数', () => {
+    const text =
+      '<|DSML|> calls>\n<|DSML|> invoke name="chapter.read">\n<|DSML|> parameter name="arguments" {"chapterId":"c1","range":{"offset":0,"limit":700}}<|/DSML| parameter>'
+    const turn = tryParseDsmlToolCalls(text)
+    expect(turn).not.toBeNull()
+    expect(turn?.toolCalls[0].name).toBe('chapter.read')
+    expect(turn?.toolCalls[0].arguments).toEqual({
+      chapterId: 'c1',
+      range: { offset: 0, limit: 700 }
+    })
+  })
+
+  it('无 invoke 标记的正常答复返回 null', () => {
+    expect(tryParseDsmlToolCalls('第三章讲述了主角觉醒的故事。')).toBeNull()
+  })
+})
+
+describe('tryParseXmlToolCalls', () => {
+  it('从 XML 标记还原调用并提取 thought', () => {
+    const text =
+      '<thought>需要补读中段内容</thought>\n<tool>chapter.read</tool>\n<arguments>{"chapterId":"c1","offset":600}</arguments>'
+    const turn = tryParseXmlToolCalls(text)
+    expect(turn).not.toBeNull()
+    expect(turn?.content).toBe('需要补读中段内容')
+    expect(turn?.toolCalls[0].name).toBe('chapter.read')
+    expect(turn?.toolCalls[0].arguments).toEqual({ chapterId: 'c1', offset: 600 })
+  })
+
+  it('参数不取 <tool_result> 里的 JSON，只认 <arguments> 标签', () => {
+    const text =
+      '<tool>chapter.read</tool>\n<arguments>{"chapterId":"c1"}</arguments>\n<tool_result>{"chapterId":"fake","content":"编造"}</tool_result>'
+    const turn = tryParseXmlToolCalls(text)
+    expect(turn?.toolCalls[0].arguments).toEqual({ chapterId: 'c1' })
+  })
+
+  it('无 <tool> 标记的正常答复返回 null', () => {
+    expect(tryParseXmlToolCalls('第三章讲述了主角觉醒的故事。')).toBeNull()
+  })
+})
+
+describe('stripProtocolMarkup', () => {
+  it('剥离闭合与未闭合的协议标记块，保留正文', () => {
+    expect(stripProtocolMarkup('前文<thought>内部思考</thought>后文')).toBe('前文后文')
+    expect(stripProtocolMarkup('<tool_result>大量工具结果</tool_result>')).toBe('')
+    expect(stripProtocolMarkup('<system>工具结果：{"a":1}</system>正文')).toBe('正文')
+    expect(stripProtocolMarkup('正文前半<thought>被截断的思考')).toBe('正文前半')
+  })
+})
+
+describe('buildFinishToolDefinition', () => {
+  it('finish 工具名固定且 answer 为必填参数', () => {
+    const definition = buildFinishToolDefinition()
+    expect(definition.function.name).toBe(FINISH_TOOL_NAME)
+    expect(definition.function.parameters.required).toEqual(['answer'])
   })
 })

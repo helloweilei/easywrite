@@ -25,23 +25,201 @@ export interface AgentModelTurn {
 }
 
 /**
- * 检测疑似「工具调用标记泄漏」：部分模型会把内部调用协议当普通文本输出
- * （如 DSML 伪标记、invoke name= 之类），而非真正通过 tool_calls 字段发起调用。
+ * 显式结束工具名。根因约定：模型要结束任务必须调用它，把最终答复放在 answer 参数中，
+ * 「输出纯文本」不再隐式等于「任务完成」——否则 runtime 只能靠措辞猜测文本是答复还是计划，
+ * 而计划性措辞（「我先…」「我打算…」「接下来…」）永远枚举不完，必然漏判。
  */
-export function looksLikeToolCallLeak(text: string): boolean {
-  return /\bDSML\b|invoke name=|<\|(?:tool|calls?|DSML)/i.test(text)
+export const FINISH_TOOL_NAME = 'task.finish'
+
+/** finish 工具的 function calling 定义（native 模式追加进 tools 列表；不进业务工具注册表） */
+export function buildFinishToolDefinition(): AgentToolDefinition {
+  return {
+    type: 'function',
+    function: {
+      name: FINISH_TOOL_NAME,
+      description:
+        '任务完成时调用此工具结束任务，给用户的最终答复放在 answer 参数中。只有调用它任务才会结束；不要在正文里重复答复内容。',
+      parameters: {
+        type: 'object',
+        properties: {
+          answer: { type: 'string', description: '给用户的完整最终答复（简体中文）' }
+        },
+        required: ['answer']
+      }
+    }
+  }
 }
 
 /**
- * 检测「只说计划、不发起调用」的未完成回复：模型说出下一步意图
- * （如「我需要补读关键字段再作答」）却没有同时发起 tool_calls，任务会在数据不足时提前结束。
- * 限定短文本 + 计划性措辞，避免把含「继续」字样的完整最终答复误判。
+ * 检测疑似「工具调用标记泄漏」：部分模型会把内部调用协议当普通文本输出
+ * （如 DSML 伪标记、invoke name=、XML 形式的 <tool>/<arguments> 之类），
+ * 而非真正通过 tool_calls 字段发起调用。
+ * <tool_result>/<thought>/<system> 也要拦：端点可能把 tool/系统消息转成这类文本注入上下文，
+ * 模型学到格式后会在输出里复现（伪造或复述工具结果、伪造系统消息），同样属于协议污染。
+ * "tool": 覆盖混在文本里的 JSON 形式调用（{"thought":...,"tool":...}）。
  */
-export function looksLikeUnfinishedPlan(text: string): boolean {
-  if (text.length > 120) return false
-  return /我(要|将|需要|打算|准备)|让我|接下来|再(作答|补读|查询|读取|确认)|补读|重新读取|继续(读取|查询|查看|分析)/.test(
+export function looksLikeToolCallLeak(text: string): boolean {
+  return /\bDSML\b|invoke name=|<\|(?:tool|calls?|DSML)|<(?:tool|arguments)>|<\/?(?:tool_result|thought|tool_call|system)>|"tool"\s*:/i.test(
     text
   )
+}
+
+/**
+ * 剥离文本中的协议标记块（工具结果、思考块、伪造系统消息等）。
+ * 用途一：泄漏重试时替换 push 进上下文的原文，避免大块标记反复注入加剧模型模仿；
+ * 用途二：重试耗尽后的兜底显示，宁可显示剩余正文也不把标记垃圾当最终答复。
+ */
+export function stripProtocolMarkup(text: string): string {
+  return text
+    .replace(/<tool_result>[\s\S]*?<\/tool_result>/gi, '')
+    .replace(/<thought>[\s\S]*?<\/thought>/gi, '')
+    .replace(/<system>[\s\S]*?<\/system>/gi, '')
+    // 流被截断时标记块可能未闭合，残余部分一并剥到文末
+    .replace(/<(?:tool_result|thought|system)>[\s\S]*$/gi, '')
+    .trim()
+}
+
+/**
+ * 尝试从「DSML 伪标记泄漏」文本中还原真实工具调用。
+ * 部分模型把调用意图写成 `<|DSML|> invoke name="chapter.read" ...` 之类的伪标记文本，
+ * 与其反复纠正重试，不如直接解析出工具名与参数按真实调用执行，任务才能继续推进。
+ * 仅当文本中确实出现 invoke 标记时才返回结果，避免误伤正常答复。
+ */
+export function tryParseDsmlToolCalls(text: string): AgentModelTurn | null {
+  const invokes = [...text.matchAll(/invoke\s+name="([^"]+)"/g)]
+  if (invokes.length === 0) return null
+  const toolCalls: ParsedToolCall[] = invokes.map((match, index) => {
+    // 参数紧跟在各自 invoke 标记之后（name="arguments" {json}），逐个向后扫描提取
+    const after = text.slice((match.index ?? 0) + match[0].length)
+    return {
+      // 文本形式调用没有协议分配的 id，用稳定前缀的伪 id 保证 tool 消息可关联
+      id: `dsml_${Date.now().toString(36)}_${index}`,
+      name: match[1],
+      arguments: extractFirstJsonObject(after) ?? {}
+    }
+  })
+  return { content: '', toolCalls }
+}
+
+/**
+ * 尝试从「XML 标记泄漏」文本中还原真实工具调用。
+ * 另一些模型会把调用意图写成 <thought>...</thought> <tool>工具名</tool> <arguments>{json}</arguments>
+ * 的 XML 形式，同样按真实调用执行。thought 提取为消息内容，便于 UI 展示模型意图。
+ */
+export function tryParseXmlToolCalls(text: string): AgentModelTurn | null {
+  const tools = [...text.matchAll(/<tool>\s*([^<]+?)\s*<\/tool>/g)]
+  if (tools.length === 0) return null
+  const thought = /<thought>\s*([\s\S]*?)\s*<\/thought>/i.exec(text)?.[1] ?? ''
+  const toolCalls: ParsedToolCall[] = tools.map((match, index) => {
+    // 参数只从 <arguments> 标签内提取：若模型同时伪造了 <tool_result>，
+    // 「<tool> 之后第一个 JSON」会错取到工具结果里的数据而非调用参数
+    const after = text.slice((match.index ?? 0) + match[0].length)
+    const argsBlock = /<arguments>\s*([\s\S]*?)\s*<\/arguments>/i.exec(after)?.[1]
+    return {
+      id: `xml_${Date.now().toString(36)}_${index}`,
+      name: match[1],
+      arguments: (argsBlock ? extractFirstJsonObject(argsBlock) : null) ?? {}
+    }
+  })
+  return { content: thought, toolCalls }
+}
+
+/**
+ * 从文本中提取第一个完整 JSON 对象（括号配对扫描）。
+ * 不能用非贪婪正则：参数值可能含嵌套对象，`{.*?}` 会在第一个 `}` 处截断。
+ * 扫描时需跳过字符串字面量，避免字符串内的花括号干扰配对。
+ */
+function extractFirstJsonObject(text: string): Record<string, unknown> | null {
+  const start = text.indexOf('{')
+  if (start === -1) return null
+  const jsonText = extractJsonObjectAt(text, start)
+  if (!jsonText) return null
+  try {
+    return JSON.parse(jsonText) as Record<string, unknown>
+  } catch {
+    return null
+  }
+}
+
+/** 从 start（必须是 '{'）开始做括号配对扫描，返回完整 JSON 子串；配对失败返回 null */
+function extractJsonObjectAt(text: string, start: number): string | null {
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (let i = start; i < text.length; i += 1) {
+    const char = text[i]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (char === '\\') escaped = true
+      else if (char === '"') inString = false
+      continue
+    }
+    if (char === '"') inString = true
+    else if (char === '{') depth += 1
+    else if (char === '}') {
+      depth -= 1
+      if (depth === 0) return text.slice(start, i + 1)
+    }
+  }
+  return null
+}
+
+/**
+ * 尝试把文本输出解析成工具调用（{"thought":...,"tool":...,"arguments":{...}} 形式）。
+ * 部分模型即使启用了原生 tools，也会把调用意图当普通文本输出；解析成功就按真实调用执行，
+ * 避免任务把这些 JSON 当最终答复提前结束。
+ * 先要求整体为 JSON（防止误伤含 JSON 的正常答复）；整体不是时退而扫描文本中的 JSON 对象——
+ * 模型常把 JSON 调用混在伪造标记（如 <system>工具结果：...</system>）后面一起输出。
+ */
+export function tryParseJsonToolCall(text: string): AgentModelTurn | null {
+  const trimmed = text
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '')
+    .trim()
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    const turn = toToolCallTurn(trimmed)
+    if (turn) return turn
+  }
+  // 逐个扫描文本中的 JSON 对象，找到含 tool 字段的即按真实调用执行
+  let from = 0
+  while (true) {
+    const start = text.indexOf('{', from)
+    if (start === -1) return null
+    const jsonText = extractJsonObjectAt(text, start)
+    if (!jsonText) return null
+    const turn = toToolCallTurn(jsonText)
+    if (turn) return turn
+    from = start + jsonText.length
+  }
+}
+
+/** 把 JSON 文本解析为工具调用轮次（{"thought":...,"tool":...,"arguments":{...}} 形式）；不符合返回 null */
+function toToolCallTurn(jsonText: string): AgentModelTurn | null {
+  try {
+    const obj = JSON.parse(jsonText) as {
+      thought?: unknown
+      tool?: unknown
+      arguments?: unknown
+    }
+    if (typeof obj.tool !== 'string' || !obj.tool) return null
+    return {
+      content: typeof obj.thought === 'string' ? obj.thought : '',
+      toolCalls: [
+        {
+          // 文本形式调用没有协议分配的 id，用稳定前缀的伪 id 保证 tool 消息可关联
+          id: `textcall_${Date.now().toString(36)}`,
+          name: obj.tool,
+          arguments:
+            obj.arguments && typeof obj.arguments === 'object'
+              ? (obj.arguments as Record<string, unknown>)
+              : {}
+        }
+      ]
+    }
+  } catch {
+    return null
+  }
 }
 
 /**

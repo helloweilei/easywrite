@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type Dispatch,
   type SetStateAction
@@ -65,6 +66,11 @@ export function useChapterDocument(projectId: string | null): ChapterDocumentCon
   const [content, setContent] = useState('')
   const [editing, setEditing] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // 事件回调需要读取最新 currentId / editing，用 ref 避免 effect 反复重建订阅
+  const currentIdRef = useRef(currentId)
+  currentIdRef.current = currentId
+  const editingRef = useRef(editing)
+  editingRef.current = editing
   // 大纲节点只用于把章节按卷分组；读不到时退化为「默认卷」，不阻塞章节浏览
   const [outlineNodes, setOutlineNodes] = useState<OutlineNode[]>([])
 
@@ -134,11 +140,19 @@ export function useChapterDocument(projectId: string | null): ChapterDocumentCon
     })()
   }, [loadChapters, open])
 
-  // 章节被其他入口改动（导入、一键托管等）时刷新列表
+  // 章节被其他入口改动（导入、一键托管、Agent 写工具等）时刷新列表；
+  // 若改动的正是当前打开的章节且未在手动编辑，则重载正文，避免停留在旧内容
   useEffect(() => {
-    const offChanged = window.api.events.on(IPC_EVENTS.chapterChanged, () => void loadChapters())
+    const offChanged = window.api.events.on(IPC_EVENTS.chapterChanged, (payload) => {
+      void loadChapters()
+      const { chapterId } = (payload ?? {}) as { chapterId?: string }
+      // 手动编辑中不覆盖：编辑器里的未保存草稿优先，且写锁/fingerprint 已保证外部写入基于磁盘版本
+      if (chapterId && chapterId === currentIdRef.current && !editingRef.current) {
+        void open(currentIdRef.current, true)
+      }
+    })
     return offChanged
-  }, [loadChapters])
+  }, [loadChapters, open])
 
   const persistContent = useCallback(async (): Promise<boolean> => {
     if (!currentId) return false

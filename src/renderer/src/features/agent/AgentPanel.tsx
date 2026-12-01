@@ -1,11 +1,12 @@
-import { useEffect, useRef } from 'react'
-import { Bot, Loader2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Bot, Check, Copy, Loader2, Pencil } from 'lucide-react'
 import { ResizeHandle } from '@renderer/components/layout/ResizeHandle'
 import { useLayoutStore } from '@renderer/store/layout'
 import { useAppStore } from '@renderer/store/app'
 import { cn } from '@renderer/lib/utils'
 import { useAgentSession, type SessionItem } from './hooks/use-agent-session'
 import { AgentComposer } from './AgentComposer'
+import { ConfirmDiffCard } from './ConfirmDiffCard'
 import { ToolCallCard } from './ToolCallCard'
 
 /** 面板底部提示的占位文案 */
@@ -33,18 +34,59 @@ function RunningHint({ items }: { items: SessionItem[] }) {
   )
 }
 
-/** 单条时间线条目：用户/助手消息或工具调用卡片 */
-function SessionItemView({ item }: { item: SessionItem }) {
-  if (item.kind === 'step') return <ToolCallCard step={item.step} />
-  const isUser = item.role === 'user'
+/** 用户消息：右对齐气泡，悬停显示「重新编辑 / 复制」操作 */
+function UserMessage({ content, onEdit }: { content: string; onEdit: (content: string) => void }) {
+  const [copied, setCopied] = useState(false)
+
+  const copy = async (): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(content)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    } catch {
+      // 剪贴板不可用时静默失败
+    }
+  }
+
   return (
-    <div className={cn('flex', isUser ? 'justify-end' : 'justify-start')}>
-      <div
-        className={cn(
-          'max-w-[85%] whitespace-pre-wrap rounded-lg px-3 py-2 text-sm',
-          isUser ? 'bg-primary text-primary-foreground' : 'bg-muted text-foreground'
-        )}
-      >
+    // 工具条骑跨气泡上缘：自带不透明底板与描边，不与气泡文字混叠，悬停时才出现
+    <div className="group relative flex justify-end">
+      <div className="max-w-[85%] whitespace-pre-wrap rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground">
+        {content}
+      </div>
+      <div className="absolute top-[50%] translate-y-[-50%] right-1 z-10 flex gap-0.5 rounded-md border border-border bg-popover p-0.5 opacity-0 shadow-md transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+        <button
+          title="重新编辑"
+          onClick={() => onEdit(content)}
+          className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+        >
+          <Pencil size={12} />
+        </button>
+        <button
+          title="复制"
+          onClick={copy}
+          className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+        >
+          {copied ? <Check size={12} /> : <Copy size={12} />}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/** 单条时间线条目：用户/助手消息或工具调用卡片 */
+function SessionItemView({
+  item,
+  onEdit
+}: {
+  item: SessionItem
+  onEdit: (content: string) => void
+}) {
+  if (item.kind === 'step') return <ToolCallCard step={item.step} />
+  if (item.role === 'user') return <UserMessage content={item.content} onEdit={onEdit} />
+  return (
+    <div className="flex justify-start">
+      <div className="max-w-[85%] whitespace-pre-wrap rounded-lg bg-muted px-3 py-2 text-sm text-foreground">
         {item.content}
       </div>
     </div>
@@ -58,10 +100,18 @@ export function AgentPanel() {
   const composerHeight = useLayoutStore((s) => s.composerHeight)
   const setComposerHeight = useLayoutStore((s) => s.setComposerHeight)
   const projectId = useAppStore((s) => s.projectId)
-  const { items, error, sending, isRunning, send, stop } = useAgentSession()
+  const { items, error, sending, isRunning, pendingConfirm, draft, setDraft, send, stop, decide } =
+    useAgentSession()
 
   // 手柄位于面板左缘，面板宽度 = 视口右缘 - 鼠标 X
   const handleDrag = (clientX: number): void => setChatWidth(window.innerWidth - clientX)
+
+  // 重新编辑：把历史消息回填到输入框并聚焦
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  const editMessage = (content: string): void => {
+    setDraft(content)
+    inputRef.current?.focus()
+  }
 
   const scrollRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -86,8 +136,9 @@ export function AgentPanel() {
           <EmptyHint>和 AI 讨论剧情、打磨文字，或让它读取章节、设定。</EmptyHint>
         )}
         {items.map((item) => (
-          <SessionItemView key={item.id} item={item} />
+          <SessionItemView key={item.id} item={item} onEdit={editMessage} />
         ))}
+        {pendingConfirm && <ConfirmDiffCard confirm={pendingConfirm} onDecide={decide} />}
         {isRunning && <RunningHint items={items} />}
         {error && <p className="px-2 text-sm text-destructive">任务执行失败：{error}</p>}
       </div>
@@ -97,6 +148,9 @@ export function AgentPanel() {
         running={isRunning}
         height={composerHeight}
         onResize={setComposerHeight}
+        value={draft}
+        onChange={setDraft}
+        inputRef={inputRef}
         onSend={send}
         onStop={stop}
       />

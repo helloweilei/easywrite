@@ -1,16 +1,10 @@
 import { useState } from 'react'
 import {
-  BookOpen,
   CheckCircle2,
   ChevronRight,
-  Globe,
-  ListTree,
   Loader2,
-  Search,
-  Users,
   Wrench,
-  XCircle,
-  type LucideIcon
+  XCircle
 } from 'lucide-react'
 import type { AgentStep, AgentToolCategory } from '@shared/types'
 import { Tag } from '@renderer/components/ui/tag'
@@ -23,20 +17,6 @@ const STATUS_ICON = {
   running: { icon: Loader2, className: 'animate-spin text-muted-foreground' },
   skipped: { icon: ChevronRight, className: 'text-muted-foreground' }
 } as const
-
-/** 按工具名前缀映射领域图标，未匹配的工具用通用扳手；迭代 2 起写/删除工具可在此追加区分 */
-const TOOL_ICONS: [RegExp, LucideIcon][] = [
-  [/^book\./, BookOpen],
-  [/^chapter\.search/, Search],
-  [/^chapter\./, BookOpen],
-  [/^outline\./, ListTree],
-  [/^world\./, Globe],
-  [/^character\./, Users]
-]
-
-function getToolIcon(tool: string): LucideIcon {
-  return TOOL_ICONS.find(([pattern]) => pattern.test(tool))?.[1] ?? Wrench
-}
 
 /** 业务分类 -> 小标签的文案与配色（复用通用 Tag 组件的语义变体） */
 const CATEGORY_TAG: Record<AgentToolCategory, { label: string; variant: 'neutral' | 'info' | 'warning' | 'danger' }> = {
@@ -62,7 +42,6 @@ export function ToolCallCard({ step }: { step: AgentStep }) {
   const [open, setOpen] = useState(false)
   const status = STATUS_ICON[step.status]
   const StatusIcon = status.icon
-  const ToolIcon = getToolIcon(step.tool)
   const argsText = prettyArgs(step.arguments)
 
   return (
@@ -72,7 +51,7 @@ export function ToolCallCard({ step }: { step: AgentStep }) {
         title={argsText}
         className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm"
       >
-        <ToolIcon size={14} className="shrink-0 text-muted-foreground" />
+        <Wrench size={14} className="shrink-0 text-muted-foreground" />
         <span className="font-medium">{step.tool}</span>
         <Tag
           variant={CATEGORY_TAG[step.category].variant}
