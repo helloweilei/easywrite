@@ -176,3 +176,89 @@ export interface PipelineProgress {
  * 所有 IPC 的统一返回结构：渲染进程只面对该结构，失败信息可读、可提示。
  */
 export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: string }
+
+// ---------------- Agent（阶段 3） ----------------
+
+export type AgentTaskStatus =
+  | 'pending'
+  | 'running'
+  | 'waiting-confirm'
+  | 'done'
+  | 'failed'
+  | 'cancelled'
+
+/** 任务级信任范围：none = 每次写入都确认；write = 本任务内的写入自动应用（删除仍确认） */
+export type AgentTrustScope = 'none' | 'write'
+
+/** 工具风险分级：决定执行前是否需要确认 */
+export type AgentToolRisk = 'read' | 'write' | 'delete'
+
+/** 工具业务分类：供步骤卡片打标签展示（读/写/配置/删除） */
+export type AgentToolCategory = 'read' | 'write' | 'config' | 'delete'
+
+/** 确认卡的三种决策：仅本次应用 / 拒绝并回喂观察 / 应用并信任本任务后续写入 */
+export type AgentConfirmDecision = 'apply' | 'reject' | 'trust'
+
+export type AgentStepStatus = 'running' | 'success' | 'failed' | 'skipped'
+
+/** 一次用户指令 = 一个任务；trust_scope 随任务结束失效，不跨任务生效 */
+export interface AgentTask {
+  id: string
+  projectId: string
+  conversationId: string | null
+  goal: string
+  status: AgentTaskStatus
+  trustScope: AgentTrustScope
+  steps: number
+  /** 协议模式：native = 原生工具调用，react = 文本降级（端点不支持 tools 时） */
+  mode: 'native' | 'react'
+  error: string | null
+  createdAt: string
+  finishedAt: string | null
+}
+
+/** 一次工具调用 = 一步；arguments/result 为 JSON（长文本截断） */
+export interface AgentStep {
+  id: string
+  taskId: string
+  seq: number
+  tool: string
+  /** 工具业务分类（读/写/配置/删除），供步骤卡片打标签 */
+  category: AgentToolCategory
+  arguments: Record<string, unknown>
+  result: string | null
+  status: AgentStepStatus
+  startedAt: string
+  finishedAt: string | null
+}
+
+/** 写操作确认卡的渲染依据：段落级 before/after diff */
+export interface AgentChangePreview {
+  entity: 'chapter' | 'outline' | 'world' | 'character'
+  entityId: string
+  /** 展示用标题，如「第 3 章 · 第 2 段」 */
+  label: string
+  before: string
+  after: string
+  diff: { type: 'added' | 'removed' | 'context'; text: string }[]
+}
+
+/** 用户输入中的 @ 引用解析结果（@第3章 / @选中 / @第3章第2段 / @卷1 / @节点:<id>） */
+export interface AgentTarget {
+  kind: 'chapter' | 'range' | 'paragraph' | 'volume' | 'node'
+  chapterId?: string
+  nodeId?: string
+  start?: number
+  end?: number
+  /** 内容指纹，写入前校验漂移 */
+  fingerprint?: string
+}
+
+/** 会话（阶段 3 建表，持久化逻辑在迭代 3 接入） */
+export interface Conversation {
+  id: string
+  projectId: string
+  title: string
+  createdAt: string
+  updatedAt: string
+}

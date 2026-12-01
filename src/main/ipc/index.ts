@@ -61,6 +61,17 @@ import { getContextPreview } from '../services/context'
 import { exportBook, exportChapter, importChapters } from '../services/bookio'
 import * as versionRepo from '../db/chapter-version.repo'
 import * as promptRepo from '../db/prompt-block.repo'
+import * as agentRepo from '../db/agent.repo'
+import { runAgentTask, stopAgentTask } from '../agent/runtime'
+import { registerReadTools } from '../agent/tools/read-tools'
+import {
+  agentConfirmSchema,
+  agentConversationsSchema,
+  agentMessagesSchema,
+  agentSendSchema,
+  agentStopSchema,
+  agentTaskSchema
+} from '@shared/ipc-schema'
 import type { IpcResult } from '@shared/types'
 
 /**
@@ -86,6 +97,9 @@ function handle<TSchema extends ZodTypeAny>(
 }
 
 export function registerIpcHandlers(): void {
+  // Agent 工具注册（幂等）：8 个读工具在阶段 3 迭代 1 接入
+  registerReadTools()
+
   // ---------- 项目 ----------
   handle(IPC_CHANNELS.project.list, z.undefined(), () => projectRepo.listProjects())
   handle(IPC_CHANNELS.project.get, projectIdSchema, (id) => projectRepo.getProject(id))
@@ -285,4 +299,20 @@ export function registerIpcHandlers(): void {
     void runPipeline(projectId, idea).catch(() => {})
   })
   handle(IPC_CHANNELS.pipeline.stop, projectIdSchema, (projectId) => stopPipeline(projectId))
+
+  // ---------- Agent（阶段 3） ----------
+  // 后台流式执行：立即返回，进度经 agent:delta / agent:step / agent:task 事件推送
+  handle(IPC_CHANNELS.agent.send, agentSendSchema, ({ projectId, goal }) => {
+    void runAgentTask(projectId, goal).catch(() => {})
+  })
+  handle(IPC_CHANNELS.agent.stop, agentStopSchema, ({ taskId }) => stopAgentTask(taskId))
+  // 确认决策：迭代 1 无写工具、不触发确认，先落空实现；迭代 2 接入挂起唤醒
+  handle(IPC_CHANNELS.agent.confirm, agentConfirmSchema, () => undefined)
+  // 会话与消息持久化在迭代 3 接入，当前返回空集
+  handle(IPC_CHANNELS.agent.conversations, agentConversationsSchema, () => [])
+  handle(IPC_CHANNELS.agent.messages, agentMessagesSchema, () => [])
+  handle(IPC_CHANNELS.agent.task, agentTaskSchema, ({ taskId }) => ({
+    task: agentRepo.getTask(taskId),
+    steps: agentRepo.listSteps(taskId)
+  }))
 }

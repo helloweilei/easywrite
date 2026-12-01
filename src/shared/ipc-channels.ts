@@ -78,6 +78,14 @@ export const IPC_CHANNELS = {
   pipeline: {
     run: 'pipeline:run',
     stop: 'pipeline:stop'
+  },
+  agent: {
+    send: 'agent:send',
+    stop: 'agent:stop',
+    confirm: 'agent:confirm',
+    conversations: 'agent:conversations',
+    messages: 'agent:messages',
+    task: 'agent:task'
   }
 } as const
 
@@ -95,7 +103,11 @@ export const IPC_EVENTS = {
   styleChanged: 'style:changed',
   pipelineProgress: 'pipeline:progress',
   pipelineDone: 'pipeline:done',
-  pipelineError: 'pipeline:error'
+  pipelineError: 'pipeline:error',
+  agentDelta: 'agent:delta',
+  agentStep: 'agent:step',
+  agentTask: 'agent:task',
+  agentConfirm: 'agent:confirm'
 } as const
 
 type ValuesOf<T> = T[keyof T]

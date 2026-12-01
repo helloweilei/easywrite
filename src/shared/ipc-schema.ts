@@ -281,3 +281,58 @@ export const importChaptersSchema = z.object({
 })
 
 export type ImportChaptersInput = z.infer<typeof importChaptersSchema>
+
+// ---------------- Agent（阶段 3） ----------------
+
+/** 用户输入里的 @ 引用目标；迭代 1 透传不解析，迭代 3 由 parseAgentTargets 产出 */
+export const agentTargetSchema = z.object({
+  kind: z.enum(['chapter', 'range', 'paragraph', 'volume', 'node']),
+  chapterId: z.string().uuid().optional(),
+  nodeId: z.string().uuid().optional(),
+  start: z.number().int().min(0).optional(),
+  end: z.number().int().min(0).optional(),
+  fingerprint: z.string().min(8).max(64).optional()
+})
+
+export const agentSendSchema = z.object({
+  projectId: projectIdSchema,
+  conversationId: z.string().uuid().optional(),
+  goal: z.string().trim().min(1, '请先输入你的需求').max(4000),
+  targets: z.array(agentTargetSchema).optional()
+})
+
+export type AgentSendInput = z.infer<typeof agentSendSchema>
+
+export const agentTaskIdSchema = z.string().uuid()
+
+export const agentStopSchema = z.object({
+  taskId: agentTaskIdSchema
+})
+
+export type AgentStopInput = z.infer<typeof agentStopSchema>
+
+export const agentConfirmSchema = z.object({
+  taskId: agentTaskIdSchema,
+  stepId: z.string().uuid(),
+  decision: z.enum(['apply', 'reject', 'trust'])
+})
+
+export type AgentConfirmInput = z.infer<typeof agentConfirmSchema>
+
+export const agentConversationsSchema = z.object({
+  projectId: projectIdSchema
+})
+
+export type AgentConversationsInput = z.infer<typeof agentConversationsSchema>
+
+export const agentMessagesSchema = z.object({
+  conversationId: z.string().uuid()
+})
+
+export type AgentMessagesInput = z.infer<typeof agentMessagesSchema>
+
+export const agentTaskSchema = z.object({
+  taskId: agentTaskIdSchema
+})
+
+export type AgentTaskInput = z.infer<typeof agentTaskSchema>

@@ -20,7 +20,12 @@ export function extractJSON<T>(text: string): T {
   if (start === -1 || end === -1 || end < start) {
     throw new Error('模型未返回有效的 JSON，请重试')
   }
-  return JSON.parse(cleaned.slice(start, end + 1)) as T
+  // 截断/畸形 JSON 的 SyntaxError 对用户不可读，统一转成可理解的提示
+  try {
+    return JSON.parse(cleaned.slice(start, end + 1)) as T
+  } catch {
+    throw new Error('模型返回的 JSON 格式有误，请重试')
+  }
 }
 
 const WRITER_SYSTEM =

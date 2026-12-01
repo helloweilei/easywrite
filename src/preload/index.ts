@@ -13,6 +13,9 @@ import type {
   Skill,
   StylePreset,
   WorldSection,
+  AgentStep,
+  AgentTask,
+  Conversation,
   IpcResult
 } from '@shared/types'
 import type {
@@ -40,7 +43,10 @@ import type {
   SaveOutlineNodeInput,
   SaveSkillInput,
   SaveStylePresetInput,
-  SaveWorldSectionInput
+  SaveWorldSectionInput,
+  AgentConfirmInput,
+  AgentSendInput,
+  AgentStopInput
 } from '@shared/ipc-schema'
 import type { GenerationOptions } from '@shared/types'
 import {
@@ -156,6 +162,17 @@ const api = {
   pipeline: {
     run: (input: PipelineRunInput) => invoke<void>(IPC_CHANNELS.pipeline.run, input),
     stop: (projectId: string) => invoke<void>(IPC_CHANNELS.pipeline.stop, projectId)
+  },
+  agent: {
+    send: (input: AgentSendInput) => invoke<void>(IPC_CHANNELS.agent.send, input),
+    stop: (input: AgentStopInput) => invoke<void>(IPC_CHANNELS.agent.stop, input),
+    confirm: (input: AgentConfirmInput) => invoke<void>(IPC_CHANNELS.agent.confirm, input),
+    conversations: (projectId: string) =>
+      invoke<Conversation[]>(IPC_CHANNELS.agent.conversations, { projectId }),
+    messages: (conversationId: string) =>
+      invoke<unknown[]>(IPC_CHANNELS.agent.messages, { conversationId }),
+    task: (taskId: string) =>
+      invoke<{ task: AgentTask; steps: AgentStep[] }>(IPC_CHANNELS.agent.task, { taskId })
   },
   events: {
     /** 订阅任意广播事件（通道受 IpcEventChannel 约束），回调收到事件 payload */

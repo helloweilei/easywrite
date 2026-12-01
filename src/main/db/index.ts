@@ -99,6 +99,76 @@ CREATE TABLE IF NOT EXISTS skill (
   builtin     INTEGER NOT NULL DEFAULT 0,
   sort_order  INTEGER NOT NULL DEFAULT 0
 );
+
+-- 会话：Agent 对话的容器（阶段 3）
+CREATE TABLE IF NOT EXISTS conversation (
+  id         TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  title      TEXT NOT NULL DEFAULT '新对话',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_conversation_project
+  ON conversation (project_id, updated_at DESC);
+
+-- 消息（含工具调用与工具结果，便于回看与重放）
+CREATE TABLE IF NOT EXISTS message (
+  id              TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL,
+  role            TEXT NOT NULL,              -- user / assistant / tool
+  content         TEXT NOT NULL DEFAULT '',
+  tool_calls      TEXT,                       -- JSON: [{ id, name, arguments }]
+  tool_results    TEXT,                       -- JSON: [{ toolCallId, ok, summary }]
+  created_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_message_conversation
+  ON message (conversation_id, created_at);
+
+-- 任务（一次用户指令 = 一个任务）
+CREATE TABLE IF NOT EXISTS agent_task (
+  id              TEXT PRIMARY KEY,
+  project_id      TEXT NOT NULL,
+  conversation_id TEXT,
+  goal            TEXT NOT NULL,
+  status          TEXT NOT NULL,              -- pending/running/waiting_confirm/done/failed/cancelled
+  trust_scope     TEXT NOT NULL DEFAULT 'none',  -- none | write
+  steps           INTEGER NOT NULL DEFAULT 0,
+  mode            TEXT NOT NULL DEFAULT 'native', -- native | react
+  input_tokens    INTEGER NOT NULL DEFAULT 0,
+  output_tokens   INTEGER NOT NULL DEFAULT 0,
+  error           TEXT,
+  created_at      TEXT NOT NULL,
+  finished_at     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_agent_task_project
+  ON agent_task (project_id, created_at DESC);
+
+-- 步骤（一次工具调用 = 一步）
+CREATE TABLE IF NOT EXISTS agent_step (
+  id         TEXT PRIMARY KEY,
+  task_id    TEXT NOT NULL,
+  seq        INTEGER NOT NULL,
+  tool       TEXT NOT NULL,
+  category   TEXT NOT NULL DEFAULT 'read',   -- read/write/config/delete，展示用标签
+  arguments  TEXT NOT NULL,                  -- JSON
+  result     TEXT,                           -- JSON 摘要（长文本截断）
+  status     TEXT NOT NULL,                  -- running/success/failed/skipped
+  started_at TEXT NOT NULL,
+  finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_agent_step_task ON agent_step (task_id, seq);
+
+-- 改动快照：任务级撤销的依据（章节正文仍复用 chapter_version）
+CREATE TABLE IF NOT EXISTS agent_change (
+  id         TEXT PRIMARY KEY,
+  task_id    TEXT NOT NULL,
+  entity     TEXT NOT NULL,                   -- chapter | outline | world | character
+  entity_id  TEXT NOT NULL,
+  before     TEXT NOT NULL,                   -- JSON 快照
+  after      TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_agent_change_task ON agent_change (task_id);
 `
 
 // 内置文风/技能种子：固定 UUID + INSERT OR IGNORE，保证升级幂等且不可被用户改动
@@ -130,6 +200,8 @@ export function getDatabase(): Database.Database {
   db.exec(SEEDS)
   // 幂等迁移：CREATE TABLE IF NOT EXISTS 不会给已存在的表补列，旧库需手动补 outline_node.chapter_id
   migrateOutlineChapterId(db)
+  // 同理补 agent_step.category（阶段 3 迭代 1 中途新增的展示字段）
+  migrateAgentStepCategory(db)
   return db
 }
 
@@ -138,6 +210,14 @@ function migrateOutlineChapterId(db: Database.Database): void {
   const columns = db.prepare('PRAGMA table_info(outline_node)').all() as { name: string }[]
   if (!columns.some((column) => column.name === 'chapter_id')) {
     db.exec('ALTER TABLE outline_node ADD COLUMN chapter_id TEXT')
+  }
+}
+
+/** 为旧数据库补充 agent_step.category 列（已存在则跳过；存量行按读工具回填） */
+function migrateAgentStepCategory(db: Database.Database): void {
+  const columns = db.prepare('PRAGMA table_info(agent_step)').all() as { name: string }[]
+  if (!columns.some((column) => column.name === 'category')) {
+    db.exec("ALTER TABLE agent_step ADD COLUMN category TEXT NOT NULL DEFAULT 'read'")
   }
 }
 
