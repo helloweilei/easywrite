@@ -336,3 +336,21 @@ export const agentTaskSchema = z.object({
 })
 
 export type AgentTaskInput = z.infer<typeof agentTaskSchema>
+
+// ---------------- 窗口 ----------------
+
+/** 顶栏「编辑」按钮触发原生菜单弹出（坐标为按钮位置，DIP = CSS 像素） */
+export const menuPopupSchema = z.object({
+  x: z.number().min(0),
+  y: z.number().min(0),
+  type: z.enum(['edit'])
+})
+
+export type MenuPopupInput = z.infer<typeof menuPopupSchema>
+
+/** 渲染进程主题模式，用于同步 Windows 标题栏（窗口控制按钮区域）配色 */
+export const titleBarThemeSchema = z.object({
+  mode: z.enum(['light', 'dark'])
+})
+
+export type TitleBarThemeInput = z.infer<typeof titleBarThemeSchema>

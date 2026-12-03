@@ -20,6 +20,8 @@ export default function App() {
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark')
     document.documentElement.dataset.colorMode = theme
+    // 同步 Windows 标题栏 overlay 配色，避免系统窗口控制区域与主题背景不一致
+    void window.api.window.setTheme({ mode: theme })
   }, [theme])
 
   const inProject = Boolean(projectId)

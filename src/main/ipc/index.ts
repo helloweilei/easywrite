@@ -1,4 +1,4 @@
-import { ipcMain } from 'electron'
+import { BrowserWindow, ipcMain, IpcMainInvokeEvent } from 'electron'
 import { z, type ZodTypeAny } from 'zod'
 import { broadcast } from '../utils/events'
 import * as projectRepo from '../db/project.repo'
@@ -71,8 +71,11 @@ import {
   agentMessagesSchema,
   agentSendSchema,
   agentStopSchema,
-  agentTaskSchema
+  agentTaskSchema,
+  menuPopupSchema,
+  titleBarThemeSchema
 } from '@shared/ipc-schema'
+import { applyTitleBarTheme, popupAppMenu } from '../utils/app-menu'
 import type { IpcResult } from '@shared/types'
 
 /**
@@ -82,12 +85,12 @@ import type { IpcResult } from '@shared/types'
 function handle<TSchema extends ZodTypeAny>(
   channel: IpcChannel,
   schema: TSchema,
-  handler: (input: z.infer<TSchema>) => unknown | Promise<unknown>
+  handler: (input: z.infer<TSchema>, event?: IpcMainInvokeEvent) => unknown | Promise<unknown>
 ): void {
   ipcMain.handle(channel, async (_event, raw): Promise<IpcResult<unknown>> => {
     try {
       const input = schema.parse(raw)
-      const data = await handler(input)
+      const data = await handler(input,  _event)
       return { ok: true, data }
     } catch (err) {
       // 原始错误（含堆栈 / SQLite 错误码）落日志，返回给渲染进程的是可读中文文案
@@ -319,4 +322,22 @@ export function registerIpcHandlers(): void {
     task: agentRepo.getTask(taskId),
     steps: agentRepo.listSteps(taskId)
   }))
+
+  // ---------- 窗口 ----------
+  // 单窗口应用：取焦点窗口，无焦点（最小化等）时退化为首个窗口
+  const currentWindow = (): BrowserWindow | undefined =>
+    BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+  handle(IPC_CHANNELS.window.menuPopup, menuPopupSchema, ({ x, y, type }, event) => {
+    const win = currentWindow()
+    if (win) {
+      event?.sender.send(IPC_EVENTS.menuPopupChanged, true)
+      popupAppMenu(win, { x, y, type, callback: () => {
+        event?.sender.send(IPC_EVENTS.menuPopupChanged, false)
+      }})
+    }
+  })
+  handle(IPC_CHANNELS.window.setTheme, titleBarThemeSchema, ({ mode }) => {
+    const win = currentWindow()
+    if (win) applyTitleBarTheme(win, mode)
+  })
 }

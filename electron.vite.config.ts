@@ -16,7 +16,9 @@ export default defineConfig({
   },
   preload: {
     resolve: {
-      alias: { '@shared': resolve(__dirname, 'src/shared') }
+      alias: {
+        '@shared': resolve(__dirname, 'src/shared')
+      }
     },
     plugins: [externalizeDepsPlugin()],
     build: {

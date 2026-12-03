@@ -86,6 +86,10 @@ export const IPC_CHANNELS = {
     conversations: 'agent:conversations',
     messages: 'agent:messages',
     task: 'agent:task'
+  },
+  window: {
+    menuPopup: 'window:menuPopup',
+    setTheme: 'window:setTheme',
   }
 } as const
 
@@ -107,7 +111,8 @@ export const IPC_EVENTS = {
   agentDelta: 'agent:delta',
   agentStep: 'agent:step',
   agentTask: 'agent:task',
-  agentConfirm: 'agent:confirm'
+  agentConfirm: 'agent:confirm',
+  menuPopupChanged: 'window:menuPopupChanged'
 } as const
 
 type ValuesOf<T> = T[keyof T]

@@ -20,7 +20,11 @@ function createWindow(): void {
     minWidth: 960,
     minHeight: 600,
     show: false,
-    autoHideMenuBar: true,
+    // 隐藏原生标题栏，改用系统 Window Controls Overlay：窗口控制按钮叠加在网页顶端，
+    // 配合渲染进程自绘顶栏实现「编辑菜单直接展示在窗口最顶端」；
+    // overlay 初始为亮色配色，主题切换时由渲染进程经 window:setTheme 调 applyTitleBarTheme 同步
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: '#ffffff', symbolColor: '#0f172a', height: 36 },
     title: 'EasyWrite',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),

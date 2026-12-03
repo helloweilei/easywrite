@@ -12,7 +12,6 @@ import {
 } from 'lucide-react'
 import { useThemeStore } from '@renderer/store/theme'
 import { useAppStore, type AppView } from '@renderer/store/app'
-import { Logo } from '@renderer/components/brand/Logo'
 import { cn } from '@renderer/lib/utils'
 
 const iconButton =
@@ -40,10 +39,6 @@ export function Sidebar() {
 
   return (
     <aside className="flex w-16 shrink-0 flex-col items-center border-r border-border py-4">
-      <button className="mb-6" title="返回首页" onClick={goHome}>
-        <Logo size={36} />
-      </button>
-
       <nav className="flex flex-1 flex-col gap-1">
         {items.map(({ key, label, icon: Icon, disabled }) => (
           <button

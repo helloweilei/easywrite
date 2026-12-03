@@ -30,6 +30,7 @@ import type {
   ExportBookInput,
   ExportChapterInput,
   ImportChaptersInput,
+  MenuPopupInput,
   MoveOutlineInput,
   OutlineCreateChapterInput,
   PipelineRunInput,
@@ -44,6 +45,7 @@ import type {
   SaveSkillInput,
   SaveStylePresetInput,
   SaveWorldSectionInput,
+  TitleBarThemeInput,
   AgentConfirmInput,
   AgentSendInput,
   AgentStopInput
@@ -173,6 +175,12 @@ const api = {
       invoke<unknown[]>(IPC_CHANNELS.agent.messages, { conversationId }),
     task: (taskId: string) =>
       invoke<{ task: AgentTask; steps: AgentStep[] }>(IPC_CHANNELS.agent.task, { taskId })
+  },
+  window: {
+    /** 顶栏「编辑」按钮弹出原生菜单（坐标为按钮位置，DIP） */
+    menuPopup: (input: MenuPopupInput) => invoke<void>(IPC_CHANNELS.window.menuPopup, input),
+    /** 主题切换时同步 Windows 标题栏 overlay 配色 */
+    setTheme: (input: TitleBarThemeInput) => invoke<void>(IPC_CHANNELS.window.setTheme, input)
   },
   events: {
     /** 订阅任意广播事件（通道受 IpcEventChannel 约束），回调收到事件 payload */
