@@ -41,6 +41,7 @@ import {
   skillIdSchema,
   stylePresetIdSchema,
   saveWorldSectionSchema,
+  updateProjectSchema,
   worldSectionIdSchema
 } from '@shared/ipc-schema'
 import { IPC_CHANNELS, IPC_EVENTS, type IpcChannel } from '@shared/ipc-channels'
@@ -58,6 +59,7 @@ import { linkChaptersByTitle } from '../services/outline-link'
 import { testConnection } from '../llm/client'
 import { expandCharacter, expandWorldSection } from '../services/expand'
 import { getContextPreview } from '../services/context'
+import { pickCoverImage } from '../services/cover'
 import { exportBook, exportChapter, importChapters } from '../services/bookio'
 import * as versionRepo from '../db/chapter-version.repo'
 import * as promptRepo from '../db/prompt-block.repo'
@@ -113,6 +115,12 @@ export function registerIpcHandlers(): void {
     broadcast(IPC_EVENTS.projectChanged)
     return project
   })
+  handle(IPC_CHANNELS.project.update, updateProjectSchema, (input) => {
+    const project = projectRepo.updateProject(input)
+    broadcast(IPC_EVENTS.projectChanged)
+    return project
+  })
+  handle(IPC_CHANNELS.project.pickCover, z.undefined(), () => pickCoverImage())
   handle(IPC_CHANNELS.project.delete, projectIdSchema, (id) => {
     projectRepo.deleteProject(id)
     broadcast(IPC_EVENTS.projectChanged)

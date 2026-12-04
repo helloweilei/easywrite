@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { getDatabase } from './index'
 import { readChapterContent, writeChapterContent } from '../storage/chapters'
+import { countWords } from '@shared/utils'
 import type { Chapter, ChapterVersion, ChapterVersionSource } from '@shared/types'
 
 interface VersionRow {
@@ -14,16 +15,6 @@ interface VersionRow {
 
 // 每章保留的版本数上限：覆盖过旧快照，防止长篇项目版本表无限膨胀
 const MAX_VERSIONS_PER_CHAPTER = 50
-
-/** 中日韩字符按字计数，其余按空白分词计数（与渲染端 countWords 口径一致） */
-function countWords(text: string): number {
-  const cjk = (text.match(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g) ?? []).length
-  const words = text
-    .replace(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g, ' ')
-    .split(/\s+/)
-    .filter(Boolean).length
-  return cjk + words
-}
 
 function toVersion(row: VersionRow): ChapterVersion {
   return {
@@ -119,11 +110,14 @@ export function restoreVersion(versionId: string): Chapter {
 
   const now = new Date().toISOString()
   const summary = version.content.replace(/\s+/g, '').slice(0, 200)
-  db.prepare('UPDATE chapter SET summary = ?, updated_at = ? WHERE id = ?').run(
+  const wordCount = countWords(version.content)
+  db.prepare('UPDATE chapter SET summary = ?, word_count = ?, updated_at = ? WHERE id = ?').run(
     summary,
+    wordCount,
     now,
     version.chapter_id
   )
+  db.prepare('UPDATE project SET updated_at = ? WHERE id = ?').run(now, projectId)
 
   const chapterRow = db.prepare('SELECT * FROM chapter WHERE id = ?').get(version.chapter_id) as
     | {

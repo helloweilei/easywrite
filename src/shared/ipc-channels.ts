@@ -8,6 +8,8 @@ export const IPC_CHANNELS = {
     list: 'project:list',
     get: 'project:get',
     create: 'project:create',
+    update: 'project:update',
+    pickCover: 'project:pickCover',
     delete: 'project:delete'
   },
   model: {

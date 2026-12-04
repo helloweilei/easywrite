@@ -3,21 +3,30 @@
 /** 起步偏好：一键托管 / 自建大纲 / 空白起步 */
 export type StartingPoint = 'auto' | 'outline' | 'blank'
 
-export type ProjectStatus = 'draft' | 'serializing' | 'completed'
+/** 作品写作状态：草稿 / 完结 / 废弃 */
+export type ProjectStatus = 'draft' | 'completed' | 'abandoned'
 
 export interface Project {
   id: string
   name: string
   synopsis: string
   genre: string[]
+  /** 封面图 data URL；空串表示未设置封面 */
+  cover: string
+  /** 目标字数；0 表示未设定 */
+  targetWords: number
   startingPoint: StartingPoint
   status: ProjectStatus
+  /** 当前总字数（各章正文字数之和） */
+  wordCount: number
+  /** 当前章节数 */
+  chapterCount: number
   createdAt: string
   updatedAt: string
 }
 
-/** 列表页使用的精简字段，避免整行传输 */
-export type ProjectSummary = Pick<Project, 'id' | 'name' | 'synopsis' | 'updatedAt'>
+/** 列表页使用的作品摘要字段 */
+export type ProjectSummary = Omit<Project, 'createdAt'>
 
 // ---------------- 章节 ----------------
 

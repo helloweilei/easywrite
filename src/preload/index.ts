@@ -46,6 +46,7 @@ import type {
   SaveStylePresetInput,
   SaveWorldSectionInput,
   TitleBarThemeInput,
+  UpdateProjectInput,
   AgentConfirmInput,
   AgentSendInput,
   AgentStopInput
@@ -72,9 +73,11 @@ function subscribe(channel: IpcEventChannel, listener: (payload: unknown) => voi
 
 const api = {
   project: {
-    list: () => invoke<ProjectSummary[]>('project:list'),
+    list: () => invoke<ProjectSummary[]>(IPC_CHANNELS.project.list),
     get: (id: string) => invoke<Project>(IPC_CHANNELS.project.get, id),
     create: (input: CreateProjectInput) => invoke<Project>(IPC_CHANNELS.project.create, input),
+    update: (input: UpdateProjectInput) => invoke<Project>(IPC_CHANNELS.project.update, input),
+    pickCover: () => invoke<string | null>(IPC_CHANNELS.project.pickCover),
     remove: (id: string) => invoke<void>(IPC_CHANNELS.project.delete, id)
   },
   model: {

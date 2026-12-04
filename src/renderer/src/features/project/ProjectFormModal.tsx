@@ -1,0 +1,394 @@
+import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { Check, ImagePlus, Loader2, Plus, Trash2, X } from 'lucide-react'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from '@renderer/components/ui/dialog'
+import { Button } from '@renderer/components/ui/button'
+import { Input, Textarea } from '@renderer/components/ui/input'
+import { useProjectStore } from '@renderer/store/project'
+import { unwrap } from '@renderer/lib/ipc'
+import { cn } from '@renderer/lib/utils'
+import type { ProjectStatus, ProjectSummary, StartingPoint } from '@shared/types'
+import {
+  GENRE_PRESETS,
+  MAX_GENRE_COUNT,
+  PROJECT_STATUS_OPTIONS,
+  STARTING_POINT_OPTIONS
+} from './project-meta'
+
+interface ProjectFormModalProps {
+  open: boolean
+  /** 传入作品时为编辑模式，否则为新建模式 */
+  project: ProjectSummary | null
+  onClose: () => void
+}
+
+/** 新建 / 编辑作品弹窗：支持书名、简介、封面、类型、写作状态与目标字数设置 */
+export function ProjectFormModal({ open, project, onClose }: ProjectFormModalProps) {
+  const create = useProjectStore((state) => state.create)
+  const update = useProjectStore((state) => state.update)
+  const isEdit = project !== null
+
+  const [name, setName] = useState('')
+  const [synopsis, setSynopsis] = useState('')
+  const [cover, setCover] = useState('')
+  const [genre, setGenre] = useState<string[]>([])
+  const [customGenre, setCustomGenre] = useState('')
+  const [status, setStatus] = useState<ProjectStatus>('draft')
+  const [targetWordsText, setTargetWordsText] = useState('')
+  const [startingPoint, setStartingPoint] = useState<StartingPoint>('blank')
+  const [pickingCover, setPickingCover] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!open) return
+    if (project) {
+      setName(project.name)
+      setSynopsis(project.synopsis)
+      setCover(project.cover)
+      setGenre(project.genre)
+      setStatus(project.status)
+      setTargetWordsText(project.targetWords > 0 ? String(project.targetWords) : '')
+      setStartingPoint(project.startingPoint)
+    } else {
+      setName('')
+      setSynopsis('')
+      setCover('')
+      setGenre([])
+      setStatus('draft')
+      setTargetWordsText('')
+      setStartingPoint('blank')
+    }
+    setCustomGenre('')
+    setError(null)
+  }, [open, project])
+
+  const handlePickCover = async () => {
+    setPickingCover(true)
+    setError(null)
+    try {
+      const dataUrl = unwrap(await window.api.project.pickCover())
+      if (dataUrl) setCover(dataUrl)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setPickingCover(false)
+    }
+  }
+
+  const toggleGenre = (tag: string) => {
+    setError(null)
+    setGenre((prev) => {
+      if (prev.includes(tag)) return prev.filter((item) => item !== tag)
+      if (prev.length >= MAX_GENRE_COUNT) {
+        setError(`最多选择 ${MAX_GENRE_COUNT} 个类型标签`)
+        return prev
+      }
+      return [...prev, tag]
+    })
+  }
+
+  const addCustomGenre = () => {
+    const trimmed = customGenre.trim()
+    if (!trimmed) return
+    if (trimmed.length > 20) {
+      setError('单个类型标签不能超过 20 个字')
+      return
+    }
+    if (genre.includes(trimmed)) {
+      setCustomGenre('')
+      return
+    }
+    if (genre.length >= MAX_GENRE_COUNT) {
+      setError(`最多选择 ${MAX_GENRE_COUNT} 个类型标签`)
+      return
+    }
+    setError(null)
+    setGenre((prev) => [...prev, trimmed])
+    setCustomGenre('')
+  }
+
+  const handleCustomGenreKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'Enter') return
+    event.preventDefault()
+    addCustomGenre()
+  }
+
+  const parseTargetWords = (): number | null => {
+    const trimmed = targetWordsText.trim()
+    if (!trimmed) return 0
+    const parsed = Number(trimmed)
+    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 100_000_000) {
+      return null
+    }
+    return parsed
+  }
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!name.trim()) {
+      setError('请填写书名')
+      return
+    }
+    const targetWords = parseTargetWords()
+    if (targetWords === null) {
+      setError('目标字数请填写 0 到 1 亿之间的整数')
+      return
+    }
+
+    setSubmitting(true)
+    setError(null)
+    try {
+      if (project) {
+        await update({
+          id: project.id,
+          name: name.trim(),
+          synopsis: synopsis.trim(),
+          genre,
+          cover,
+          targetWords,
+          status
+        })
+      } else {
+        await create({
+          name: name.trim(),
+          synopsis: synopsis.trim() || undefined,
+          genre,
+          cover: cover || undefined,
+          targetWords,
+          status,
+          startingPoint
+        })
+      }
+      onClose()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  // 自定义添加的类型单独展示在已选区，预设类型则直接在选项条上高亮，避免重复混乱
+  const customSelectedGenres = genre.filter(
+    (tag) => !(GENRE_PRESETS as readonly string[]).includes(tag)
+  )
+
+  return (
+    <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
+      <DialogContent className="max-h-[88vh] max-w-lg overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{isEdit ? '编辑作品信息' : '新建作品'}</DialogTitle>
+          <DialogDescription>
+            {isEdit
+              ? '调整作品封面、类型、写作状态与简介，随时同步到作品列表。'
+              : '设置作品基本信息并选择起步方式，之后可随时修改。'}
+          </DialogDescription>
+        </DialogHeader>
+
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          <div className="flex gap-4">
+            {/* 封面预览与操作 */}
+            <div className="flex shrink-0 flex-col items-center gap-2">
+              <div className="relative flex h-32 w-24 items-center justify-center overflow-hidden rounded-lg border border-dashed border-border bg-muted/40">
+                {cover ? (
+                  <img src={cover} alt={name || '作品封面'} className="h-full w-full object-cover" />
+                ) : (
+                  <div className="flex flex-col items-center gap-1 px-2 text-center text-xs text-muted-foreground">
+                    <ImagePlus size={18} />
+                    <span>暂无封面</span>
+                  </div>
+                )}
+              </div>
+              <div className="flex items-center gap-1">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={pickingCover}
+                  onClick={() => void handlePickCover()}
+                  className="h-7 px-2 text-xs"
+                >
+                  {pickingCover ? '读取中…' : cover ? '更换' : '设封面'}
+                </Button>
+                {cover && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    title="移除封面"
+                    onClick={() => setCover('')}
+                    className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive"
+                  >
+                    <Trash2 size={13} />
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {/* 右侧基础字段：书名 + 写作状态 + 目标字数 */}
+            <div className="flex min-w-0 flex-1 flex-col gap-3">
+              <label className="flex flex-col gap-1.5">
+                <span className="text-sm text-muted-foreground">书名</span>
+                <Input
+                  autoFocus
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  placeholder="给作品起个名字"
+                />
+              </label>
+
+              <div className="flex flex-col gap-1.5">
+                <span className="text-sm text-muted-foreground">写作状态</span>
+                <div className="flex gap-2">
+                  {PROJECT_STATUS_OPTIONS.map((option) => {
+                    const active = status === option.value
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        onClick={() => setStatus(option.value)}
+                        className={cn(
+                          'flex-1 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors',
+                          active
+                            ? 'border-primary bg-primary text-primary-foreground'
+                            : 'border-input text-foreground hover:bg-accent hover:text-accent-foreground'
+                        )}
+                      >
+                        {option.label}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              <label className="flex flex-col gap-1.5">
+                <span className="text-sm text-muted-foreground">目标字数（可选）</span>
+                <Input
+                  type="number"
+                  min={0}
+                  step={10000}
+                  value={targetWordsText}
+                  onChange={(event) => setTargetWordsText(event.target.value)}
+                  placeholder="例如 500000，留空表示不限"
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* 作品类型：预设多选 + 自定义标签 */}
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <span className="text-sm text-muted-foreground">作品类型</span>
+              <span className="text-xs text-muted-foreground">
+                已选 {genre.length}/{MAX_GENRE_COUNT}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {GENRE_PRESETS.map((tag) => {
+                const active = genre.includes(tag)
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => toggleGenre(tag)}
+                    className={cn(
+                      'rounded-full border px-2.5 py-1 text-xs transition-colors',
+                      active
+                        ? 'border-primary bg-primary text-primary-foreground'
+                        : 'border-input bg-background text-muted-foreground hover:bg-accent hover:text-accent-foreground'
+                    )}
+                  >
+                    {tag}
+                  </button>
+                )
+              })}
+              {customSelectedGenres.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => toggleGenre(tag)}
+                  title="点击移除该类型"
+                  className="inline-flex items-center gap-1 rounded-full border border-primary bg-primary px-2.5 py-1 text-xs text-primary-foreground transition-colors hover:bg-primary/90"
+                >
+                  <span>{tag}</span>
+                  <X size={12} />
+                </button>
+              ))}
+            </div>
+            <div className="flex gap-2">
+              <Input
+                value={customGenre}
+                onChange={(event) => setCustomGenre(event.target.value)}
+                onKeyDown={handleCustomGenreKeyDown}
+                placeholder="输入自定义类型（如：群像、克苏鲁），回车添加"
+                className="h-8 text-xs"
+              />
+              <Button variant="outline" size="sm" onClick={addCustomGenre} className="h-8 shrink-0">
+                <Plus size={14} /> 添加
+              </Button>
+            </div>
+          </div>
+
+          <label className="flex flex-col gap-1.5">
+            <span className="text-sm text-muted-foreground">简介（可选）</span>
+            <Textarea
+              rows={3}
+              value={synopsis}
+              onChange={(event) => setSynopsis(event.target.value)}
+              placeholder="一句话介绍这个故事"
+            />
+          </label>
+
+          {!isEdit && (
+            <div className="flex flex-col gap-1.5">
+              <span className="text-sm text-muted-foreground">起步方式</span>
+              <div className="flex gap-2">
+                {STARTING_POINT_OPTIONS.map((item) => {
+                  const active = startingPoint === item.value
+                  return (
+                    <button
+                      key={item.value}
+                      type="button"
+                      onClick={() => setStartingPoint(item.value)}
+                      className={cn(
+                        'flex-1 rounded-md border px-3 py-2 text-sm transition-colors',
+                        active
+                          ? 'border-primary bg-primary text-primary-foreground'
+                          : 'border-input text-foreground hover:bg-accent hover:text-accent-foreground'
+                      )}
+                    >
+                      {item.label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          {error && <p className="text-sm text-destructive">{error}</p>}
+
+          <DialogFooter>
+            <Button variant="ghost" onClick={onClose}>
+              <X size={16} /> 取消
+            </Button>
+            <Button type="submit" disabled={submitting}>
+              {submitting ? (
+                <>
+                  <Loader2 size={16} className="animate-spin" /> {isEdit ? '保存中…' : '创建中…'}
+                </>
+              ) : (
+                <>
+                  <Check size={16} /> {isEdit ? '保存修改' : '创建'}
+                </>
+              )}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}

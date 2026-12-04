@@ -4,16 +4,45 @@ import { z } from 'zod'
 
 export const startingPointSchema = z.enum(['auto', 'outline', 'blank'])
 
+export const projectStatusSchema = z.enum(['draft', 'completed', 'abandoned'])
+
+/** 封面图 data URL 校验：空串表示清除封面，非空仅允许 png/jpeg/webp 且限制在约 2MB 内 */
+export const coverDataUrlSchema = z
+  .string()
+  .max(2_800_000, '封面图片过大，请选择小于 2MB 的图片')
+  .refine(
+    (value) =>
+      value === '' || /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(value),
+    '封面图片格式不支持'
+  )
+
 export const projectIdSchema = z.string().uuid()
+
+const genreListSchema = z.array(z.string().trim().min(1).max(20)).max(10)
 
 export const createProjectSchema = z.object({
   name: z.string().trim().min(1, '书名不能为空').max(100),
   synopsis: z.string().max(2000).optional(),
-  genre: z.array(z.string().trim().min(1)).max(10).optional(),
+  genre: genreListSchema.optional(),
+  cover: coverDataUrlSchema.optional(),
+  targetWords: z.number().int().min(0).max(100_000_000).optional(),
+  status: projectStatusSchema.optional(),
   startingPoint: startingPointSchema.optional()
 })
 
 export type CreateProjectInput = z.infer<typeof createProjectSchema>
+
+export const updateProjectSchema = z.object({
+  id: projectIdSchema,
+  name: z.string().trim().min(1, '书名不能为空').max(100).optional(),
+  synopsis: z.string().max(2000).optional(),
+  genre: genreListSchema.optional(),
+  cover: coverDataUrlSchema.optional(),
+  targetWords: z.number().int().min(0).max(100_000_000).optional(),
+  status: projectStatusSchema.optional()
+})
+
+export type UpdateProjectInput = z.infer<typeof updateProjectSchema>
 
 // ---------------- 模型配置 ----------------
 

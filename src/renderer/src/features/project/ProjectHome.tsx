@@ -1,22 +1,51 @@
-import { useEffect, useState } from 'react'
-import { BookOpen, Plus, Trash2 } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { BookOpen, Pencil, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@renderer/components/ui/button'
 import { PageShell } from '@renderer/components/ui/page-shell'
 import { ConfirmDialog } from '@renderer/components/ui/confirm-dialog'
 import { Pagination } from '@renderer/components/ui/pagination'
+import { Tag } from '@renderer/components/ui/tag'
+import { formatWordCount } from '@renderer/lib/format'
 import { usePagination } from '@renderer/lib/use-pagination'
+import { cn } from '@renderer/lib/utils'
 import { useProjectStore } from '@renderer/store/project'
 import { useAppStore } from '@renderer/store/app'
-import { CreateProjectModal } from './CreateProjectModal'
-import type { ProjectSummary } from '@shared/types'
+import { ProjectFormModal } from './ProjectFormModal'
+import { PROJECT_STATUS_META, PROJECT_STATUS_OPTIONS } from './project-meta'
+import type { ProjectStatus, ProjectSummary } from '@shared/types'
 
-/** 首页工作台：项目卡片列表 + 新建入口（超 10 个自动分页） */
+type StatusFilter = 'all' | ProjectStatus
+
+const MAX_VISIBLE_GENRES = 3
+
+/** 首页工作台：作品卡片列表（含封面、类型、状态与字数） + 新建/编辑入口 */
 export function ProjectHome() {
   const { projects, loading, error, load, remove } = useProjectStore()
-  const openProject = useAppStore((s) => s.openProject)
-  const [creating, setCreating] = useState(false)
+  const openProject = useAppStore((state) => state.openProject)
+  const [modalOpen, setModalOpen] = useState(false)
+  const [editing, setEditing] = useState<ProjectSummary | null>(null)
   const [deleting, setDeleting] = useState<ProjectSummary | null>(null)
-  const { page, pageCount, pageItems, setPage } = usePagination(projects)
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+
+  const filteredProjects = useMemo(() => {
+    if (statusFilter === 'all') return projects
+    return projects.filter((item) => item.status === statusFilter)
+  }, [projects, statusFilter])
+
+  const statusCounts = useMemo(() => {
+    const counts: Record<StatusFilter, number> = {
+      all: projects.length,
+      draft: 0,
+      completed: 0,
+      abandoned: 0
+    }
+    for (const item of projects) {
+      counts[item.status] += 1
+    }
+    return counts
+  }, [projects])
+
+  const { page, pageCount, pageItems, setPage } = usePagination(filteredProjects)
 
   useEffect(() => {
     void load()
@@ -25,13 +54,28 @@ export function ProjectHome() {
     return off
   }, [load])
 
+  const openCreateModal = () => {
+    setEditing(null)
+    setModalOpen(true)
+  }
+
+  const openEditModal = (project: ProjectSummary) => {
+    setEditing(project)
+    setModalOpen(true)
+  }
+
+  const closeModal = () => {
+    setModalOpen(false)
+    setEditing(null)
+  }
+
   return (
     <PageShell
       title="全部作品"
       description="从一个想法开始，或继续未完成的创作。"
       contentClassName="max-w-5xl"
       actions={
-        <Button onClick={() => setCreating(true)}>
+        <Button onClick={openCreateModal}>
           <Plus size={16} /> 新建作品
         </Button>
       }
@@ -47,42 +91,166 @@ export function ProjectHome() {
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {pageItems.map((project) => (
-              <div
-                key={project.id}
-                onClick={() => openProject(project.id, project.name)}
-                className="group relative cursor-pointer rounded-xl border border-border bg-card p-4 text-card-foreground shadow-sm transition-all hover:-translate-y-0.5 hover:border-ring hover:shadow-md"
-              >
-                <h4 className="truncate pr-8 font-medium">{project.name}</h4>
-                <p className="mt-2 line-clamp-3 min-h-12 text-sm text-muted-foreground">
-                  {project.synopsis || '暂无简介'}
-                </p>
-                <p className="mt-3 text-xs text-muted-foreground">
-                  更新于 {new Date(project.updatedAt).toLocaleDateString()}
-                </p>
+          {/* 写作状态筛选栏 */}
+          <div className="mb-5 flex flex-wrap items-center gap-2">
+            {(
+              [
+                { value: 'all', label: '全部' },
+                ...PROJECT_STATUS_OPTIONS
+              ] as { value: StatusFilter; label: string }[]
+            ).map((item) => {
+              const active = statusFilter === item.value
+              return (
                 <button
-                  title="删除作品"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    setDeleting(project)
+                  key={item.value}
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter(item.value)
+                    setPage(1)
                   }}
-                  className="absolute right-3 top-3 hidden h-7 w-7 items-center justify-center rounded-md text-destructive/80 hover:bg-destructive/10 hover:text-destructive group-hover:flex"
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors',
+                    active
+                      ? 'border-primary bg-primary text-primary-foreground'
+                      : 'border-border bg-card text-muted-foreground hover:bg-accent hover:text-accent-foreground'
+                  )}
                 >
-                  <Trash2 size={14} />
+                  <span>{item.label}</span>
+                  <span className={cn('tabular-nums', active ? 'opacity-90' : 'opacity-70')}>
+                    {statusCounts[item.value]}
+                  </span>
                 </button>
-              </div>
-            ))}
+              )
+            })}
           </div>
-          <Pagination page={page} pageCount={pageCount} onPageChange={setPage} className="mt-8" />
+
+          {filteredProjects.length === 0 ? (
+            <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border py-12 text-sm text-muted-foreground">
+              <p>当前状态下暂无作品</p>
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                {pageItems.map((project) => {
+                  const statusMeta = PROJECT_STATUS_META[project.status]
+                  const visibleGenres = project.genre.slice(0, MAX_VISIBLE_GENRES)
+                  const extraGenreCount = project.genre.length - visibleGenres.length
+
+                  return (
+                    <div
+                      key={project.id}
+                      onClick={() => openProject(project.id, project.name)}
+                      className="group relative flex cursor-pointer gap-4 rounded-xl border border-border bg-card p-4 text-card-foreground shadow-sm transition-all hover:-translate-y-0.5 hover:border-ring hover:shadow-md"
+                    >
+                      {/* 左侧封面缩略图 */}
+                      <div className="flex h-32 w-24 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-muted/40">
+                        {project.cover ? (
+                          <img
+                            src={project.cover}
+                            alt={project.name}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex flex-col items-center gap-1 text-muted-foreground/60">
+                            <BookOpen size={22} />
+                            <span className="text-[11px]">无封面</span>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* 右侧作品元信息 */}
+                      <div className="flex min-w-0 flex-1 flex-col">
+                        <div className="flex items-start gap-2">
+                          <h4 className="min-w-0 flex-1 truncate font-medium">{project.name}</h4>
+                          <Tag variant={statusMeta.variant} className="shrink-0">
+                            {statusMeta.label}
+                          </Tag>
+                          <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                            <button
+                              type="button"
+                              title="编辑作品"
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                openEditModal(project)
+                              }}
+                              className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+                            >
+                              <Pencil size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              title="删除作品"
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                setDeleting(project)
+                              }}
+                              className="flex h-6 w-6 items-center justify-center rounded-md text-destructive/80 hover:bg-destructive/10 hover:text-destructive"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        </div>
+
+                        {visibleGenres.length > 0 && (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                            {visibleGenres.map((tag) => (
+                              <span
+                                key={tag}
+                                className="rounded bg-secondary px-1.5 py-0.5 text-[11px] text-secondary-foreground"
+                              >
+                                {tag}
+                              </span>
+                            ))}
+                            {extraGenreCount > 0 && (
+                              <span className="text-[11px] text-muted-foreground">
+                                +{extraGenreCount}
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        <p className="mt-2 line-clamp-2 text-sm text-muted-foreground">
+                          {project.synopsis || '暂无简介'}
+                        </p>
+
+                        <div className="mt-auto flex items-center justify-between gap-2 pt-3 text-xs text-muted-foreground">
+                          <span
+                            className="tabular-nums"
+                            title={`当前共 ${project.wordCount.toLocaleString('zh-CN')} 字`}
+                          >
+                            <strong className="font-medium text-foreground">
+                              {formatWordCount(project.wordCount)}
+                            </strong>
+                            {project.targetWords > 0 && (
+                              <span> / {formatWordCount(project.targetWords)}</span>
+                            )}
+                            <span className="ml-1.5">· {project.chapterCount} 章</span>
+                          </span>
+                          <span className="shrink-0">
+                            更新于 {new Date(project.updatedAt).toLocaleDateString()}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+              <Pagination
+                page={page}
+                pageCount={pageCount}
+                onPageChange={setPage}
+                className="mt-8"
+              />
+            </>
+          )}
         </>
       )}
 
-      <CreateProjectModal open={creating} onClose={() => setCreating(false)} />
+      <ProjectFormModal open={modalOpen} project={editing} onClose={closeModal} />
 
       <ConfirmDialog
         open={deleting !== null}
-        onOpenChange={(v) => !v && setDeleting(null)}
+        onOpenChange={(nextOpen) => !nextOpen && setDeleting(null)}
         title={`删除《${deleting?.name ?? ''}》`}
         description="删除后该作品的世界观、角色、大纲与全部章节正文将一并移除，且无法恢复。"
         confirmText="删除作品"

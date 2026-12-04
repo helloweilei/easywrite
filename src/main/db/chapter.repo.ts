@@ -6,6 +6,7 @@ import {
   writeChapterContent
 } from '../storage/chapters'
 import { deleteVersionsOfChapter } from './chapter-version.repo'
+import { countWords } from '@shared/utils'
 import type { Chapter, ChapterWithContent } from '@shared/types'
 import type { CreateChapterInput, SaveChapterInput } from '@shared/ipc-schema'
 
@@ -15,6 +16,7 @@ interface ChapterRow {
   title: string
   sort_order: number
   summary: string
+  word_count: number
   status: string
   created_at: string
   updated_at: string
@@ -69,6 +71,7 @@ export function createChapter(input: CreateChapterInput): Chapter {
     title: input.title,
     sort_order: m + 1,
     summary: '',
+    word_count: 0,
     status: 'draft',
     created_at: now,
     updated_at: now
@@ -76,31 +79,34 @@ export function createChapter(input: CreateChapterInput): Chapter {
 
   getDatabase()
     .prepare(
-      `INSERT INTO chapter (id, project_id, title, sort_order, summary, status, created_at, updated_at)
-       VALUES (@id, @project_id, @title, @sort_order, @summary, @status, @created_at, @updated_at)`
+      `INSERT INTO chapter (id, project_id, title, sort_order, summary, word_count, status, created_at, updated_at)
+       VALUES (@id, @project_id, @title, @sort_order, @summary, @word_count, @status, @created_at, @updated_at)`
     )
     .run(row)
 
   writeChapterContent(input.projectId, row.id, '')
+  getDatabase().prepare('UPDATE project SET updated_at = ? WHERE id = ?').run(now, input.projectId)
   return toChapter(row)
 }
 
-/** 保存章节：标题/摘要写库，正文写文件（自动保存复用此入口） */
+/** 保存章节：标题/摘要/字数写库，正文写文件（自动保存复用此入口） */
 export function saveChapter(input: SaveChapterInput): Chapter {
   const row = getRow(input.id)
   const now = new Date().toISOString()
   const title = input.title ?? row.title
   const summary = input.summary ?? row.summary
+  const wordCount = input.content !== undefined ? countWords(input.content) : row.word_count
 
   getDatabase()
-    .prepare('UPDATE chapter SET title = ?, summary = ?, updated_at = ? WHERE id = ?')
-    .run(title, summary, now, input.id)
+    .prepare('UPDATE chapter SET title = ?, summary = ?, word_count = ?, updated_at = ? WHERE id = ?')
+    .run(title, summary, wordCount, now, input.id)
 
   if (input.content !== undefined) {
     writeChapterContent(row.project_id, input.id, input.content)
   }
 
-  return toChapter({ ...row, title, summary, updated_at: now })
+  getDatabase().prepare('UPDATE project SET updated_at = ? WHERE id = ?').run(now, row.project_id)
+  return toChapter({ ...row, title, summary, word_count: wordCount, updated_at: now })
 }
 
 /** 删除章节：删库记录、正文文件与版本历史 */
@@ -109,4 +115,7 @@ export function deleteChapter(chapterId: string): void {
   getDatabase().prepare('DELETE FROM chapter WHERE id = ?').run(chapterId)
   deleteChapterContent(row.project_id, chapterId)
   deleteVersionsOfChapter(chapterId)
+  getDatabase()
+    .prepare('UPDATE project SET updated_at = ? WHERE id = ?')
+    .run(new Date().toISOString(), row.project_id)
 }

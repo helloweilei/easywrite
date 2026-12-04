@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { unwrap } from '@renderer/lib/ipc'
-import type { ProjectSummary } from '@shared/types'
-import type { CreateProjectInput } from '@shared/ipc-schema'
+import type { Project, ProjectSummary } from '@shared/types'
+import type { CreateProjectInput, UpdateProjectInput } from '@shared/ipc-schema'
 
 interface ProjectState {
   projects: ProjectSummary[]
@@ -9,10 +9,11 @@ interface ProjectState {
   error: string | null
   load: () => Promise<void>
   create: (input: CreateProjectInput) => Promise<void>
+  update: (input: UpdateProjectInput) => Promise<Project>
   remove: (id: string) => Promise<void>
 }
 
-// 项目列表的集中状态：创建/删除后统一走 load 刷新，保证视图一致
+// 项目列表的集中状态：创建/更新/删除后统一走 load 刷新，保证视图一致
 export const useProjectStore = create<ProjectState>((set, get) => ({
   projects: [],
   loading: false,
@@ -31,6 +32,12 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   create: async (input) => {
     unwrap(await window.api.project.create(input))
     await get().load()
+  },
+
+  update: async (input) => {
+    const project = unwrap(await window.api.project.update(input))
+    await get().load()
+    return project
   },
 
   remove: async (id) => {

@@ -2,6 +2,8 @@ import Database from 'better-sqlite3'
 import { app } from 'electron'
 import { join } from 'node:path'
 import { mkdirSync } from 'node:fs'
+import { countWords } from '@shared/utils'
+import { readChapterContent } from '../storage/chapters'
 
 // 单例 SQLite 连接：数据库文件存放在用户数据目录，随安装包升级不丢失。
 let db: Database.Database | null = null
@@ -14,6 +16,8 @@ CREATE TABLE IF NOT EXISTS project (
   name           TEXT NOT NULL,
   synopsis       TEXT NOT NULL DEFAULT '',
   genre          TEXT NOT NULL DEFAULT '[]',
+  cover_path     TEXT NOT NULL DEFAULT '',
+  target_words   INTEGER NOT NULL DEFAULT 0,
   starting_point TEXT NOT NULL DEFAULT 'blank',
   status         TEXT NOT NULL DEFAULT 'draft',
   created_at     TEXT NOT NULL,
@@ -37,6 +41,7 @@ CREATE TABLE IF NOT EXISTS chapter (
   title      TEXT NOT NULL,
   sort_order INTEGER NOT NULL DEFAULT 0,
   summary    TEXT NOT NULL DEFAULT '',
+  word_count INTEGER NOT NULL DEFAULT 0,
   status     TEXT NOT NULL DEFAULT 'draft',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -198,27 +203,45 @@ export function getDatabase(): Database.Database {
   db.pragma('journal_mode = WAL')
   db.exec(SCHEMA)
   db.exec(SEEDS)
-  // 幂等迁移：CREATE TABLE IF NOT EXISTS 不会给已存在的表补列，旧库需手动补 outline_node.chapter_id
-  migrateOutlineChapterId(db)
-  // 同理补 agent_step.category（阶段 3 迭代 1 中途新增的展示字段）
-  migrateAgentStepCategory(db)
+  // 幂等迁移：CREATE TABLE IF NOT EXISTS 不会给已存在的表补列，旧库需手动补列
+  ensureColumn(db, 'outline_node', 'chapter_id', 'TEXT')
+  ensureColumn(db, 'agent_step', 'category', "TEXT NOT NULL DEFAULT 'read'")
+  ensureColumn(db, 'project', 'cover_path', "TEXT NOT NULL DEFAULT ''")
+  ensureColumn(db, 'project', 'target_words', 'INTEGER NOT NULL DEFAULT 0')
+  migrateChapterWordCount(db)
   return db
 }
 
-/** 为旧数据库补充 outline_node.chapter_id 列（已存在则跳过） */
-function migrateOutlineChapterId(db: Database.Database): void {
-  const columns = db.prepare('PRAGMA table_info(outline_node)').all() as { name: string }[]
-  if (!columns.some((column) => column.name === 'chapter_id')) {
-    db.exec('ALTER TABLE outline_node ADD COLUMN chapter_id TEXT')
-  }
+/** 幂等补列：列不存在时执行 ALTER TABLE ADD COLUMN，返回是否新添加了该列 */
+function ensureColumn(
+  db: Database.Database,
+  table: string,
+  column: string,
+  definition: string
+): boolean {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]
+  if (columns.some((col) => col.name === column)) return false
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`)
+  return true
 }
 
-/** 为旧数据库补充 agent_step.category 列（已存在则跳过；存量行按读工具回填） */
-function migrateAgentStepCategory(db: Database.Database): void {
-  const columns = db.prepare('PRAGMA table_info(agent_step)').all() as { name: string }[]
-  if (!columns.some((column) => column.name === 'category')) {
-    db.exec("ALTER TABLE agent_step ADD COLUMN category TEXT NOT NULL DEFAULT 'read'")
-  }
+/** 为旧数据库补充 chapter.word_count 列，并从磁盘章节正文回填历史字数 */
+function migrateChapterWordCount(db: Database.Database): void {
+  const added = ensureColumn(db, 'chapter', 'word_count', 'INTEGER NOT NULL DEFAULT 0')
+  if (!added) return
+
+  const rows = db.prepare('SELECT id, project_id FROM chapter').all() as {
+    id: string
+    project_id: string
+  }[]
+  const update = db.prepare('UPDATE chapter SET word_count = ? WHERE id = ?')
+  const backfill = db.transaction(() => {
+    for (const row of rows) {
+      const words = countWords(readChapterContent(row.project_id, row.id))
+      update.run(words, row.id)
+    }
+  })
+  backfill()
 }
 
 /** 关闭数据库连接（应用退出时调用） */
