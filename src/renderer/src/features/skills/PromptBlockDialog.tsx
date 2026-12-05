@@ -4,6 +4,7 @@ import { Button } from '@renderer/components/ui/button'
 import { Input, Textarea } from '@renderer/components/ui/input'
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -100,7 +101,7 @@ export function PromptBlockDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-col gap-3">
+        <DialogBody className="flex flex-col gap-3">
           <Input
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -118,7 +119,7 @@ export function PromptBlockDialog({
             placeholder="给 AI 的指导内容，如：语言简洁准确，多用短句……"
           />
           {error && <p className="text-sm text-destructive">{error}</p>}
-        </div>
+        </DialogBody>
 
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>

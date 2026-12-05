@@ -83,6 +83,23 @@ export function saveModel(input: SaveModelInput): ModelConfig {
   return toConfig(db.prepare('SELECT * FROM model_config WHERE id = ?').get(id) as ModelRow)
 }
 
+/** 将指定模型设为默认模型（事务内先清除旧默认再设置新默认） */
+export function setDefaultModel(id: string): ModelConfig {
+  const db = getDatabase()
+  const existing = db.prepare('SELECT * FROM model_config WHERE id = ?').get(id) as
+    | ModelRow
+    | undefined
+  if (!existing) throw new Error('模型配置不存在')
+
+  const switchDefault = db.transaction(() => {
+    db.prepare('UPDATE model_config SET is_default = 0').run()
+    db.prepare('UPDATE model_config SET is_default = 1 WHERE id = ?').run(id)
+  })
+  switchDefault()
+
+  return toConfig({ ...existing, is_default: 1 })
+}
+
 /** 删除模型配置 */
 export function deleteModel(id: string): void {
   const info = getDatabase().prepare('DELETE FROM model_config WHERE id = ?').run(id)

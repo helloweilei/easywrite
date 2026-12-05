@@ -4,6 +4,7 @@ import { Button } from '@renderer/components/ui/button'
 import { Input } from '@renderer/components/ui/input'
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -86,49 +87,51 @@ export function NewChapterDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="grid grid-cols-2 gap-2">
-          {MODES.map((item) => {
-            const Icon = item.icon
-            const active = mode === item.value
-            return (
-              <button
-                key={item.value}
-                type="button"
-                disabled={submitting}
-                onClick={() => setMode(item.value)}
-                className={cn(
-                  'flex flex-col items-start gap-1 rounded-md border p-3 text-left transition-colors',
-                  active
-                    ? 'border-primary bg-accent text-accent-foreground'
-                    : 'border-border hover:bg-accent/50',
-                  submitting && 'cursor-not-allowed opacity-60'
-                )}
-              >
-                <span className="flex items-center gap-1.5 text-sm font-medium">
-                  <Icon size={14} /> {item.label}
-                </span>
-                <span className="text-xs leading-5 text-muted-foreground">{item.description}</span>
-              </button>
-            )
-          })}
-        </div>
+        <DialogBody className="flex flex-col gap-4">
+          <div className="grid grid-cols-2 gap-2">
+            {MODES.map((item) => {
+              const Icon = item.icon
+              const active = mode === item.value
+              return (
+                <button
+                  key={item.value}
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => setMode(item.value)}
+                  className={cn(
+                    'flex flex-col items-start gap-1 rounded-md border p-3 text-left transition-colors',
+                    active
+                      ? 'border-primary bg-accent text-accent-foreground'
+                      : 'border-border hover:bg-accent/50',
+                    submitting && 'cursor-not-allowed opacity-60'
+                  )}
+                >
+                  <span className="flex items-center gap-1.5 text-sm font-medium">
+                    <Icon size={14} /> {item.label}
+                  </span>
+                  <span className="text-xs leading-5 text-muted-foreground">{item.description}</span>
+                </button>
+              )
+            })}
+          </div>
 
-        <div className="space-y-1.5">
-          <label className="text-xs text-muted-foreground" htmlFor="new-chapter-title">
-            {isAi ? '章节标题（可选，留空由 AI 拟定）' : '章节标题'}
-          </label>
-          <Input
-            id="new-chapter-title"
-            autoFocus
-            value={title}
-            disabled={submitting}
-            onChange={(event) => setTitle(event.target.value)}
-            placeholder={isAi ? '例如：夜探藏书阁' : '未命名章节'}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') void handleSubmit()
-            }}
-          />
-        </div>
+          <div className="space-y-1.5">
+            <label className="text-xs text-muted-foreground" htmlFor="new-chapter-title">
+              {isAi ? '章节标题（可选，留空由 AI 拟定）' : '章节标题'}
+            </label>
+            <Input
+              id="new-chapter-title"
+              autoFocus
+              value={title}
+              disabled={submitting}
+              onChange={(event) => setTitle(event.target.value)}
+              placeholder={isAi ? '例如：夜探藏书阁' : '未命名章节'}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') void handleSubmit()
+              }}
+            />
+          </div>
+        </DialogBody>
 
         <DialogFooter>
           <Button variant="ghost" disabled={submitting} onClick={() => onOpenChange(false)}>

@@ -3,6 +3,7 @@ import { History, RotateCcw, Save } from 'lucide-react'
 import { Button } from '@renderer/components/ui/button'
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogHeader,
@@ -97,7 +98,7 @@ export function VersionHistoryDialog({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex items-center justify-between">
+          <div className="flex shrink-0 items-center justify-between px-6 pb-3">
             <span className="text-xs text-muted-foreground">
               共 {versions.length} 个版本（每章最多保留 50 个）
             </span>
@@ -106,9 +107,8 @@ export function VersionHistoryDialog({
             </Button>
           </div>
 
-          {error && <p className="text-sm text-destructive">{error}</p>}
-
-          <div className="max-h-80 overflow-y-auto">
+          <DialogBody className="max-h-80">
+            {error && <p className="mb-2 text-sm text-destructive">{error}</p>}
             {versions.length === 0 && (
               <p className="py-6 text-center text-sm text-muted-foreground">
                 暂无版本。生成或手动存档后会出现在这里。
@@ -143,7 +143,7 @@ export function VersionHistoryDialog({
                 </Button>
               </div>
             ))}
-          </div>
+          </DialogBody>
         </DialogContent>
       </Dialog>
 

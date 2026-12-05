@@ -4,6 +4,7 @@ import { Textarea } from '@renderer/components/ui/input'
 import { ConfirmDialog } from '@renderer/components/ui/confirm-dialog'
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -85,18 +86,20 @@ export function RewriteChapterDialog({
               : '描述你的改写要求，AI 将按此重写本章正文（会覆盖当前内容）。若只改某段，请先在编辑器中选中它。'}
           </DialogDescription>
         </DialogHeader>
-        {hasSelection && (
-          <div className="mb-2 max-h-28 overflow-y-auto rounded-md border border-border bg-muted/40 p-2 text-xs leading-5 text-muted-foreground">
-            {selectedText}
-          </div>
-        )}
-        <Textarea
-          autoFocus
-          rows={3}
-          value={instruction}
-          onChange={(event) => onInstructionChange(event.target.value)}
-          placeholder="例如：润色文字，增强画面感与节奏"
-        />
+        <DialogBody className="flex flex-col gap-2">
+          {hasSelection && (
+            <div className="max-h-28 overflow-y-auto rounded-md border border-border bg-muted/40 p-2 text-xs leading-5 text-muted-foreground">
+              {selectedText}
+            </div>
+          )}
+          <Textarea
+            autoFocus
+            rows={3}
+            value={instruction}
+            onChange={(event) => onInstructionChange(event.target.value)}
+            placeholder="例如：润色文字，增强画面感与节奏"
+          />
+        </DialogBody>
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             <X size={16} /> 取消

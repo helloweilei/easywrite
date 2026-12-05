@@ -129,6 +129,7 @@ export function registerIpcHandlers(): void {
   // ---------- 模型配置 ----------
   handle(IPC_CHANNELS.model.list, z.undefined(), () => modelRepo.listModels())
   handle(IPC_CHANNELS.model.save, saveModelSchema, (input) => modelRepo.saveModel(input))
+  handle(IPC_CHANNELS.model.setDefault, modelIdSchema, (id) => modelRepo.setDefaultModel(id))
   handle(IPC_CHANNELS.model.remove, modelIdSchema, (id) => modelRepo.deleteModel(id))
   handle(IPC_CHANNELS.model.test, modelIdSchema, (id) => testConnection(modelRepo.getModelForTest(id)))
 

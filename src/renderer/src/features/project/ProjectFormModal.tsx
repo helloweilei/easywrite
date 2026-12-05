@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Check, ImagePlus, Loader2, Plus, Trash2, X } from 'lucide-react'
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -181,7 +182,7 @@ export function ProjectFormModal({ open, project, onClose }: ProjectFormModalPro
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
-      <DialogContent className="max-h-[88vh] max-w-lg overflow-y-auto">
+      <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle>{isEdit ? '编辑作品信息' : '新建作品'}</DialogTitle>
           <DialogDescription>
@@ -191,8 +192,9 @@ export function ProjectFormModal({ open, project, onClose }: ProjectFormModalPro
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-          <div className="flex gap-4">
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <DialogBody className="flex flex-col gap-4">
+            <div className="flex gap-4">
             {/* 封面预览与操作 */}
             <div className="flex shrink-0 flex-col items-center gap-2">
               <div className="relative flex h-32 w-24 items-center justify-center overflow-hidden rounded-lg border border-dashed border-border bg-muted/40">
@@ -369,7 +371,8 @@ export function ProjectFormModal({ open, project, onClose }: ProjectFormModalPro
             </div>
           )}
 
-          {error && <p className="text-sm text-destructive">{error}</p>}
+            {error && <p className="text-sm text-destructive">{error}</p>}
+          </DialogBody>
 
           <DialogFooter>
             <Button variant="ghost" onClick={onClose}>

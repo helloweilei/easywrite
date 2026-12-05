@@ -15,6 +15,7 @@ export const IPC_CHANNELS = {
   model: {
     list: 'model:list',
     save: 'model:save',
+    setDefault: 'model:setDefault',
     remove: 'model:delete',
     test: 'model:test'
   },

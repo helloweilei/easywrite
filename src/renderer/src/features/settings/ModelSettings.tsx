@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Plug, Save, Trash2 } from 'lucide-react'
+import { Plug, Save, Star, Trash2 } from 'lucide-react'
 import { Button } from '@renderer/components/ui/button'
 import { Input } from '@renderer/components/ui/input'
 import { Tag } from '@renderer/components/ui/tag'
@@ -26,6 +26,7 @@ export function ModelSettings() {
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [testingId, setTestingId] = useState<string | null>(null)
+  const [settingDefaultId, setSettingDefaultId] = useState<string | null>(null)
   const [testResults, setTestResults] = useState<Record<string, TestResult>>({})
   const [deleting, setDeleting] = useState<ModelConfig | null>(null)
 
@@ -100,6 +101,22 @@ export function ModelSettings() {
     }
   }
 
+  const handleSetDefault = async (item: ModelConfig) => {
+    setMessage(null)
+    setError(null)
+    if (!ensureApi()) return
+    setSettingDefaultId(item.id)
+    try {
+      unwrap(await window.api.model.setDefault(item.id))
+      setMessage(`已将「${item.model}」设为默认模型`)
+      await load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSettingDefaultId(null)
+    }
+  }
+
   const handleDelete = async (item: ModelConfig) => {
     try {
       unwrap(await window.api.model.remove(item.id))
@@ -161,36 +178,47 @@ export function ModelSettings() {
         <h3 className="mt-8 text-sm font-medium text-muted-foreground">已保存的模型</h3>
         <div className="mt-3 flex flex-col gap-2">
           {models.length === 0 && <p className="text-sm text-muted-foreground">尚未配置模型</p>}
-          {models.map((m) => {
-            const result = testResults[m.id]
+          {models.map((item) => {
+            const result = testResults[item.id]
             return (
               <div
-                key={m.id}
-                className="flex items-center justify-between rounded-lg border border-border bg-card px-4 py-3"
+                key={item.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3"
               >
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
-                    <span className="truncate">{m.model}</span>
-                    {m.isDefault && <span className="text-xs text-primary">默认</span>}
+                    <span className="truncate">{item.model}</span>
+                    {item.isDefault && <Tag variant="info">默认</Tag>}
                     {result && (
                       <Tag variant={result.ok ? 'success' : 'danger'} title={result.message}>
                         {result.ok ? '连接成功' : '连接失败'}
                       </Tag>
                     )}
                   </p>
-                  <p className="mt-0.5 text-xs text-muted-foreground">{m.baseUrl}</p>
+                  <p className="mt-0.5 truncate text-xs text-muted-foreground">{item.baseUrl}</p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex shrink-0 items-center gap-2">
+                  {!item.isDefault && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={settingDefaultId === item.id}
+                      onClick={() => void handleSetDefault(item)}
+                    >
+                      <Star size={14} />
+                      {settingDefaultId === item.id ? '设置中…' : '设为默认'}
+                    </Button>
+                  )}
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={testingId === m.id}
-                    onClick={() => void handleTest(m.id)}
+                    disabled={testingId === item.id}
+                    onClick={() => void handleTest(item.id)}
                   >
                     <Plug size={14} />
-                    {testingId === m.id ? '测试中…' : '测试连接'}
+                    {testingId === item.id ? '测试中…' : '测试连接'}
                   </Button>
-                  <Button variant="danger" size="sm" onClick={() => setDeleting(m)}>
+                  <Button variant="danger" size="sm" onClick={() => setDeleting(item)}>
                     <Trash2 size={14} /> 删除
                   </Button>
                 </div>

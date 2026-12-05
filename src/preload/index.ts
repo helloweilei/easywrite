@@ -83,6 +83,7 @@ const api = {
   model: {
     list: () => invoke<ModelConfig[]>(IPC_CHANNELS.model.list),
     save: (input: SaveModelInput) => invoke<ModelConfig>(IPC_CHANNELS.model.save, input),
+    setDefault: (id: string) => invoke<ModelConfig>(IPC_CHANNELS.model.setDefault, id),
     remove: (id: string) => invoke<void>(IPC_CHANNELS.model.remove, id),
     test: (id: string) => invoke<string>(IPC_CHANNELS.model.test, id)
   },
