@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { ResizeHandle } from '@renderer/components/layout/ResizeHandle'
 import { Button } from '@renderer/components/ui/button'
+import { ConfirmDialog } from '@renderer/components/ui/confirm-dialog'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -28,6 +29,7 @@ import { IPC_EVENTS } from '@shared/ipc-channels'
 import type { Conversation } from '@shared/types'
 import { useAgentTabs, type AgentTab, type SessionItem } from './hooks/use-agent-tabs'
 import { AgentComposer } from './AgentComposer'
+import { MarkdownContent } from './MarkdownContent'
 import { ConfirmDiffCard } from './ConfirmDiffCard'
 import { ToolCallCard } from './ToolCallCard'
 import {
@@ -220,10 +222,11 @@ function SessionItemView({
       </div>
     )
   }
+  // 助手回复按 Markdown 渲染（标题、列表、代码块、表格等），不再按纯文本换行展示
   return (
     <div className="flex justify-start">
-      <div className="max-w-[85%] whitespace-pre-wrap rounded-lg bg-muted px-3 py-2 text-sm text-foreground">
-        <MessageText content={item.content} />
+      <div className="max-w-[92%] min-w-0 rounded-lg bg-muted px-3 py-2 text-sm text-foreground">
+        <MarkdownContent content={item.content} />
       </div>
     </div>
   )
@@ -349,6 +352,12 @@ export function AgentPanel() {
   // 手柄位于面板左缘，面板宽度 = 视口右缘 - 鼠标 X
   const handleDrag = (clientX: number): void => setChatWidth(window.innerWidth - clientX)
 
+  // 待归档会话：二次确认后再真正归档，避免误点隐藏会话
+  const [archiveTarget, setArchiveTarget] = useState<Conversation | null>(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  // 点击归档按钮时抑制菜单项的「打开会话」选中行为
+  const suppressHistorySelectRef = useRef(false)
+
   // 重新编辑：把历史消息回填到当前会话输入框并聚焦
   const inputRef = useRef<HTMLDivElement>(null)
   const editMessage = (content: string): void => {
@@ -373,7 +382,17 @@ export function AgentPanel() {
         <Bot size={16} />
         <span className="text-sm font-medium">创作助手</span>
         <div className="ml-auto flex items-center gap-0.5">
-          <DropdownMenu onOpenChange={(open) => open && void refreshHistory()}>
+          <DropdownMenu
+            open={historyOpen}
+            onOpenChange={(open) => {
+              setHistoryOpen(open)
+              if (open) {
+                // 每次打开重置抑制标记，避免上一次的归档点击影响正常的「打开会话」
+                suppressHistorySelectRef.current = false
+                void refreshHistory()
+              }
+            }}
+          >
             <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
@@ -394,7 +413,15 @@ export function AgentPanel() {
                 <DropdownMenuItem
                   key={conversation.id}
                   className="gap-2"
-                  onSelect={() => void openConversation(conversation)}
+                  onSelect={() => {
+                    // 归档按钮的点击不应同时触发「打开会话」
+                    if (suppressHistorySelectRef.current) {
+                      suppressHistorySelectRef.current = false
+                      return
+                    }
+                    setHistoryOpen(false)
+                    void openConversation(conversation)
+                  }}
                 >
                   <MessageSquare size={13} className="shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1 truncate">{conversation.title}</span>
@@ -406,10 +433,15 @@ export function AgentPanel() {
                     size="icon"
                     title="归档会话"
                     // 阻止触发菜单项的「打开会话」，只执行归档
-                    onPointerDown={(event) => event.preventDefault()}
+                    onPointerDown={(event) => {
+                      event.preventDefault()
+                      suppressHistorySelectRef.current = true
+                    }}
                     onClick={(event) => {
                       event.stopPropagation()
-                      void archiveConversation(conversation.id)
+                      // 只记录目标，由二次确认弹窗真正执行归档
+                      setHistoryOpen(false)
+                      setArchiveTarget(conversation)
                     }}
                     className="h-5 w-5 shrink-0 rounded text-muted-foreground"
                   >
@@ -480,6 +512,19 @@ export function AgentPanel() {
         onSend={send}
         onStop={stop}
         referenceGroups={referenceGroups}
+      />
+
+      <ConfirmDialog
+        open={archiveTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setArchiveTarget(null)
+        }}
+        title="归档该会话？"
+        description={`「${archiveTarget?.title ?? ''}」归档后将不再出现在历史列表，也不能继续查看；如需彻底清除，可稍后在设置 → 存储管理中删除。`}
+        confirmText="归档"
+        onConfirm={() => {
+          if (archiveTarget) void archiveConversation(archiveTarget.id)
+        }}
       />
     </aside>
   )

@@ -124,6 +124,67 @@
     line-height: 1.9;
   }
 
+  /* Agent 助手消息的 Markdown：字号与间距贴合聊天气泡，避免默认排版把气泡撑得很松散 */
+  .agent-markdown {
+    padding: 0;
+    font-size: 0.875rem;
+    line-height: 1.7;
+  }
+  .agent-markdown > :first-child {
+    margin-top: 0;
+  }
+  .agent-markdown > :last-child {
+    margin-bottom: 0;
+  }
+  .agent-markdown p,
+  .agent-markdown ul,
+  .agent-markdown ol,
+  .agent-markdown blockquote,
+  .agent-markdown pre,
+  .agent-markdown table {
+    margin-top: 0.5em;
+    margin-bottom: 0.5em;
+  }
+  .agent-markdown ul,
+  .agent-markdown ol {
+    padding-left: 1.25em;
+  }
+  .agent-markdown h1,
+  .agent-markdown h2,
+  .agent-markdown h3,
+  .agent-markdown h4,
+  .agent-markdown h5,
+  .agent-markdown h6 {
+    margin: 0.8em 0 0.4em;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+  .agent-markdown h1 {
+    font-size: 1.15em;
+  }
+  .agent-markdown h2 {
+    font-size: 1.1em;
+  }
+  .agent-markdown h3,
+  .agent-markdown h4,
+  .agent-markdown h5,
+  .agent-markdown h6 {
+    font-size: 1em;
+  }
+  .agent-markdown pre {
+    padding: 0.6em 0.8em;
+    border-radius: 6px;
+  }
+  .agent-markdown code {
+    font-size: 0.85em;
+  }
+  .agent-markdown blockquote {
+    padding-left: 0.8em;
+  }
+  .agent-markdown img {
+    max-width: 100%;
+  }
+
   /* 自定义滚动条：细窄、圆角、半透明，颜色随主题（muted-foreground）自适应，隐藏箭头按钮 */
   ::-webkit-scrollbar {
     width: 10px;
