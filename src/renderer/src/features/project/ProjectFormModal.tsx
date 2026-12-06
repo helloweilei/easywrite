@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react'
-import { Check, ImagePlus, Loader2, Plus, Trash2, X } from 'lucide-react'
+import { Check, ChevronDown, ImagePlus, Loader2, Palette, Plus, Trash2, X } from 'lucide-react'
 import {
   Dialog,
   DialogBody,
@@ -9,12 +9,19 @@ import {
   DialogHeader,
   DialogTitle
 } from '@renderer/components/ui/dialog'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger
+} from '@renderer/components/ui/dropdown-menu'
 import { Button } from '@renderer/components/ui/button'
 import { Input, Textarea } from '@renderer/components/ui/input'
 import { useProjectStore } from '@renderer/store/project'
 import { unwrap } from '@renderer/lib/ipc'
 import { cn } from '@renderer/lib/utils'
-import type { ProjectStatus, ProjectSummary, StartingPoint } from '@shared/types'
+import { IPC_EVENTS } from '@shared/ipc-channels'
+import type { ProjectStatus, ProjectSummary, StartingPoint, StylePreset } from '@shared/types'
 import {
   GENRE_PRESETS,
   MAX_GENRE_COUNT,
@@ -43,6 +50,9 @@ export function ProjectFormModal({ open, project, onClose }: ProjectFormModalPro
   const [status, setStatus] = useState<ProjectStatus>('draft')
   const [targetWordsText, setTargetWordsText] = useState('')
   const [startingPoint, setStartingPoint] = useState<StartingPoint>('blank')
+  // 项目统一文风：空串表示未指定（默认作家口吻）
+  const [stylePresetId, setStylePresetId] = useState('')
+  const [styles, setStyles] = useState<StylePreset[]>([])
   const [pickingCover, setPickingCover] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -57,6 +67,7 @@ export function ProjectFormModal({ open, project, onClose }: ProjectFormModalPro
       setStatus(project.status)
       setTargetWordsText(project.targetWords > 0 ? String(project.targetWords) : '')
       setStartingPoint(project.startingPoint)
+      setStylePresetId(project.stylePresetId)
     } else {
       setName('')
       setSynopsis('')
@@ -65,10 +76,31 @@ export function ProjectFormModal({ open, project, onClose }: ProjectFormModalPro
       setStatus('draft')
       setTargetWordsText('')
       setStartingPoint('blank')
+      setStylePresetId('')
     }
     setCustomGenre('')
     setError(null)
   }, [open, project])
+
+  // 文风列表：打开弹窗时加载；设置页新增/编辑文风后也会广播事件刷新
+  useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    const loadStyles = async () => {
+      try {
+        const list = unwrap(await window.api.style.list())
+        if (!cancelled) setStyles(list)
+      } catch {
+        // 文风列表加载失败不阻塞项目编辑，保持当前选择即可
+      }
+    }
+    void loadStyles()
+    const offStyle = window.api.events.on(IPC_EVENTS.styleChanged, () => void loadStyles())
+    return () => {
+      cancelled = true
+      offStyle()
+    }
+  }, [open])
 
   const handlePickCover = async () => {
     setPickingCover(true)
@@ -154,6 +186,7 @@ export function ProjectFormModal({ open, project, onClose }: ProjectFormModalPro
           genre,
           cover,
           targetWords,
+          stylePresetId,
           status
         })
       } else {
@@ -163,6 +196,7 @@ export function ProjectFormModal({ open, project, onClose }: ProjectFormModalPro
           genre,
           cover: cover || undefined,
           targetWords,
+          stylePresetId,
           status,
           startingPoint
         })
@@ -179,6 +213,8 @@ export function ProjectFormModal({ open, project, onClose }: ProjectFormModalPro
   const customSelectedGenres = genre.filter(
     (tag) => !(GENRE_PRESETS as readonly string[]).includes(tag)
   )
+
+  const currentStyleLabel = styles.find((s) => s.id === stylePresetId)?.name ?? '默认（不指定）'
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
@@ -333,6 +369,50 @@ export function ProjectFormModal({ open, project, onClose }: ProjectFormModalPro
                 <Plus size={14} /> 添加
               </Button>
             </div>
+          </div>
+
+          {/* 文风为项目属性：整本书统一使用，生成时自动注入，无需每章选择 */}
+          <div className="flex flex-col gap-1.5">
+            <span className="text-sm text-muted-foreground">文风</span>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="w-full justify-between text-xs font-normal"
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <Palette size={14} className="shrink-0" />
+                    <span className="truncate">{currentStyleLabel}</span>
+                  </span>
+                  <ChevronDown size={14} className="shrink-0 text-muted-foreground" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-60">
+                <p className="px-2 py-1 text-xs text-muted-foreground">单选 · 整本书统一使用</p>
+                <DropdownMenuItem onClick={() => setStylePresetId('')}>
+                  <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+                    {!stylePresetId && <Check size={14} />}
+                  </span>
+                  <span className="truncate">默认（不指定）</span>
+                </DropdownMenuItem>
+                {styles.map((style) => (
+                  <DropdownMenuItem key={style.id} onClick={() => setStylePresetId(style.id)}>
+                    <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+                      {style.id === stylePresetId && <Check size={14} />}
+                    </span>
+                    <span className="truncate">{style.name}</span>
+                    {style.isBuiltin && (
+                      <span className="ml-auto text-xs text-muted-foreground">内置</span>
+                    )}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <p className="text-xs text-muted-foreground">
+              生成时自动注入该文风；可在「设置 → 文风预设」中新增或调整。
+            </p>
           </div>
 
           <label className="flex flex-col gap-1.5">

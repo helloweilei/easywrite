@@ -6,6 +6,7 @@ import * as chapterRepo from '../db/chapter.repo'
 import * as outlineRepo from '../db/outline.repo'
 import * as versionRepo from '../db/chapter-version.repo'
 import * as promptRepo from '../db/prompt-block.repo'
+import * as projectRepo from '../db/project.repo'
 import { buildContext } from './context'
 import {
   applyRewrite,
@@ -38,19 +39,21 @@ function summarize(content: string): string {
 }
 
 /**
- * 解析生成选项为系统提示附加段：文风预设 + 技能列表。
- * 预设/技能被删除时静默降级（只跳过该片段），不让一次生成因此失败。
+ * 解析生成选项为系统提示附加段：项目文风 + 写作技巧列表。
+ * 文风是项目属性（同一项目统一使用），从项目记录读取而非请求参数；
+ * 预设/技巧被删除时静默降级（只跳过该片段），不让一次生成因此失败。
  */
-function resolveGuidance(options?: GenerationOptions): string {
-  if (!options) return ''
+function resolveGuidance(projectId: string, options?: GenerationOptions): string {
   try {
-    const stylePrompt = options.stylePresetId
-      ? promptRepo.listStyles().find((s) => s.id === options.stylePresetId)?.prompt
+    const stylePresetId = projectRepo.getProject(projectId).stylePresetId
+    const stylePrompt = stylePresetId
+      ? promptRepo.listStyles().find((s) => s.id === stylePresetId)?.prompt
       : undefined
-    const skillPrompts = options.skillIds.length
+    const skillIds = options?.skillIds ?? []
+    const skillPrompts = skillIds.length
       ? promptRepo
           .listSkills()
-          .filter((s) => options.skillIds.includes(s.id))
+          .filter((s) => skillIds.includes(s.id))
           .map((s) => s.prompt)
       : []
     return composeGuidance(stylePrompt, skillPrompts)
@@ -120,7 +123,7 @@ export async function generateChapter(
   options?: GenerationOptions
 ): Promise<void> {
   const ctx = buildContext(projectId, chapterId, options?.context)
-  const guidance = resolveGuidance(options)
+  const guidance = resolveGuidance(projectId, options)
   await runStream(chapterId, buildChapterMessages(ctx, guidance), (full) => {
     chapterRepo.saveChapter({ id: chapterId, content: full, summary: summarize(full) })
   })
@@ -134,7 +137,7 @@ export async function continueChapter(
 ): Promise<void> {
   const chapter = chapterRepo.getChapter(chapterId)
   const ctx = buildContext(projectId, chapterId, options?.context)
-  const guidance = resolveGuidance(options)
+  const guidance = resolveGuidance(projectId, options)
   await runStream(chapterId, buildContinueMessages(ctx, chapter.content, guidance), (full) => {
     const content = chapter.content + full
     chapterRepo.saveChapter({ id: chapterId, content, summary: summarize(content) })
@@ -151,7 +154,7 @@ export async function rewriteChapter(
 ): Promise<void> {
   const chapter = chapterRepo.getChapter(chapterId)
   const ctx = buildContext(projectId, chapterId, options?.context)
-  const guidance = resolveGuidance(options)
+  const guidance = resolveGuidance(projectId, options)
   // 以落库正文为基准规范化偏移，夹取越界值；空/纯空白选区回退为整章
   const range = normalizeSelection(chapter.content, selectionRange)
 

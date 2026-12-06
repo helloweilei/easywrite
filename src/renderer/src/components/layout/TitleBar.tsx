@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import logo from '@renderer/assets/logo.png'
 import { useAppStore } from '@renderer/store/app'
 import { IPC_EVENTS } from '@shared/ipc-channels'
-import { set } from 'zod'
 
 // WebkitAppRegion 不在 React 内联样式类型中，需断言；drag 区域整体可拖动窗口
 const dragStyle = { WebkitAppRegion: 'drag' } as CSSProperties

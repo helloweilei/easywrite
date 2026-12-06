@@ -32,7 +32,7 @@ const WRITER_SYSTEM =
   '你是一位经验丰富的网络小说作家，擅长根据大纲写出连贯、生动、有画面感的章节正文。'
 
 /**
- * 组装生成任务的附加指导：文风预设 + 写作技能，注入系统提示。
+ * 组装生成任务的附加指导：项目文风 + 写作技巧，注入系统提示。
  * 各片段独立成段并带小标题，便于模型区分「身份 / 文风 / 技巧」三个层次。
  */
 export function composeGuidance(stylePrompt?: string | null, skillPrompts: string[] = []): string {

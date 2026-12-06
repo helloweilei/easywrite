@@ -9,11 +9,9 @@ import { Button } from '@renderer/components/ui/button'
 import { GenerationSettings } from './GenerationSettings'
 
 interface ChapterAiToolbarProps {
-  stylePresetId: string | null
   skillIds: string[]
   hasSelection: boolean
   contextOpen: boolean
-  onStyleChange: (id: string | null) => void
   onSkillToggle: (id: string) => void
   onToggleContext: () => void
   onOpenHistory: () => void
@@ -23,15 +21,14 @@ interface ChapterAiToolbarProps {
 }
 
 /**
- * 编辑态下的 AI 工具条：文风/技能设置 + 生成、续写、改写入口。
+ * 编辑态下的 AI 工具条：写作技巧设置 + 生成、续写、改写入口。
+ * 文风是项目属性，在「项目信息」中设置，此处不再提供。
  * 分组用分隔线区隔，避免与顶栏的主操作混在一行。
  */
 export function ChapterAiToolbar({
-  stylePresetId,
   skillIds,
   hasSelection,
   contextOpen,
-  onStyleChange,
   onSkillToggle,
   onToggleContext,
   onOpenHistory,
@@ -55,12 +52,7 @@ export function ChapterAiToolbar({
         <History size={14} /> 历史
       </Button>
       <span className="h-4 w-px bg-border" />
-      <GenerationSettings
-        stylePresetId={stylePresetId}
-        onStyleChange={onStyleChange}
-        skillIds={skillIds}
-        onSkillToggle={onSkillToggle}
-      />
+      <GenerationSettings skillIds={skillIds} onSkillToggle={onSkillToggle} />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button size="sm" variant="outline" title="AI 生成 / 续写 / 改写">

@@ -3,7 +3,7 @@ import { getDatabase } from './index'
 import type { Skill, StylePreset } from '@shared/types'
 import type { SaveSkillInput, SaveStylePresetInput } from '@shared/ipc-schema'
 
-/** 文风预设 / 写作技能共用的行结构（两张表 schema 完全一致） */
+/** 文风预设 / 写作技巧共用的行结构（两张表 schema 完全一致） */
 interface PromptBlockRow {
   id: string
   name: string
@@ -38,7 +38,7 @@ function toBlock(row: PromptBlockRow): PromptBlock {
  * 通过表名绑定生成同构 API，避免复制粘贴两份几乎相同的实现。
  */
 function createRepo(table: 'skill' | 'style_preset') {
-  const label = table === 'skill' ? '技能' : '文风预设'
+  const label = table === 'skill' ? '写作技巧' : '文风预设'
 
   function list(): PromptBlock[] {
     const rows = getDatabase()
@@ -56,12 +56,8 @@ function createRepo(table: 'skill' | 'style_preset') {
   }
 
   function save(input: SaveSkillInput | SaveStylePresetInput): PromptBlock {
-    if (input.id) {
-      // 内置条目是全局基线，禁止改动：避免被误改后影响所有项目且难以恢复
-      const existing = getRow(input.id)
-      if (existing.builtin === 1) throw new Error(`内置${label}不可修改，可另建自定义${label}`)
-    }
-
+    // 内置条目允许编辑（用户可调整内置文风/技巧的措辞），但仍保留内置标记与排序，
+    // 便于与自定义条目区分；删除仍受限制，避免内置基线被清空后无法恢复
     const id = input.id ?? randomUUID()
     const existing = input.id ? getRow(input.id) : undefined
     const row: PromptBlockRow = {
@@ -104,19 +100,19 @@ function createRepo(table: 'skill' | 'style_preset') {
 const skillRepo = createRepo('skill')
 const styleRepo = createRepo('style_preset')
 
-// ---------------- 技能 ----------------
+// ---------------- 写作技巧 ----------------
 
-/** 列出全部写作技能（内置在前） */
+/** 列出全部写作技巧（内置在前） */
 export function listSkills(): Skill[] {
   return skillRepo.list() as Skill[]
 }
 
-/** 新建 / 更新自定义技能 */
+/** 新建 / 更新写作技巧（内置条目同样可编辑） */
 export function saveSkill(input: SaveSkillInput): Skill {
   return skillRepo.save(input) as Skill
 }
 
-/** 删除自定义技能 */
+/** 删除写作技巧（内置条目受保护） */
 export function deleteSkill(id: string): void {
   skillRepo.remove(id)
 }

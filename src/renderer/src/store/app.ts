@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 
-// 应用级视图：首页 / 世界观 / 角色 / 章节 / 大纲 / 一键托管 / 技能 / 设置
+// 应用级视图：首页 / 世界观 / 角色 / 章节 / 大纲 / 一键托管 / 设置
+// 写作技巧与文风预设不再是独立视图，统一收进设置的 Tab 中
 export type AppView =
   | 'home'
   | 'world'
@@ -8,7 +9,6 @@ export type AppView =
   | 'chapters'
   | 'outline'
   | 'pipeline'
-  | 'skills'
   | 'settings'
 
 interface AppState {

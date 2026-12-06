@@ -3,7 +3,7 @@ import * as chapterRepo from '../db/chapter.repo'
 import * as promptRepo from '../db/prompt-block.repo'
 
 /**
- * 装配 Agent 系统提示：常驻书名/简介/题材、最近章节摘要、可用文风/技能摘要与信任策略。
+ * 装配 Agent 系统提示：常驻书名/简介/题材、最近章节摘要、可用文风/写作技巧摘要与信任策略。
  * 章节正文不预注入（按需由 chapter.read / chapter.search 获取），
  * 工具清单由协议层按模式注入（native 走 tools 参数，react 写进提示词）。
  */
@@ -35,7 +35,7 @@ export function buildAgentSystemPrompt(projectId: string): string {
     `【题材】${project.genre.join('、') || '（无）'}`,
     `【最近章节摘要】\n${recent || '（尚未有章节）'}`,
     `【可用文风预设】\n${styles.map((s) => `- ${s.name}：${s.description}`).join('\n') || '（无）'}`,
-    `【可用写作技能】\n${skills.map((s) => `- ${s.name}：${s.description}`).join('\n') || '（无）'}`,
+    `【可用写作技巧】\n${skills.map((s) => `- ${s.name}：${s.description}`).join('\n') || '（无）'}`,
     '【信任策略】读取类工具自动执行；写入类工具默认需要用户确认；删除类操作始终需要确认。'
   ].join('\n\n')
 }

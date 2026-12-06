@@ -12,16 +12,17 @@ let db: Database.Database | null = null
 // 排序字段用 sort_order（避免 order 关键字），角色表用 characters（避免 character 关键字）。
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS project (
-  id             TEXT PRIMARY KEY,
-  name           TEXT NOT NULL,
-  synopsis       TEXT NOT NULL DEFAULT '',
-  genre          TEXT NOT NULL DEFAULT '[]',
-  cover_path     TEXT NOT NULL DEFAULT '',
-  target_words   INTEGER NOT NULL DEFAULT 0,
-  starting_point TEXT NOT NULL DEFAULT 'blank',
-  status         TEXT NOT NULL DEFAULT 'draft',
-  created_at     TEXT NOT NULL,
-  updated_at     TEXT NOT NULL
+  id              TEXT PRIMARY KEY,
+  name            TEXT NOT NULL,
+  synopsis        TEXT NOT NULL DEFAULT '',
+  genre           TEXT NOT NULL DEFAULT '[]',
+  cover_path      TEXT NOT NULL DEFAULT '',
+  target_words    INTEGER NOT NULL DEFAULT 0,
+  style_preset_id TEXT NOT NULL DEFAULT '',
+  starting_point  TEXT NOT NULL DEFAULT 'blank',
+  status          TEXT NOT NULL DEFAULT 'draft',
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS model_config (
@@ -86,7 +87,7 @@ CREATE TABLE IF NOT EXISTS chapter_version (
 CREATE INDEX IF NOT EXISTS idx_chapter_version_chapter
   ON chapter_version (chapter_id, created_at DESC);
 
--- 文风预设与写作技能：内置（builtin=1，不可修改）与用户自定义并存
+-- 文风预设与写作技巧：内置（builtin=1，可编辑但不可删除）与用户自定义并存
 CREATE TABLE IF NOT EXISTS style_preset (
   id          TEXT PRIMARY KEY,
   name        TEXT NOT NULL,
@@ -176,8 +177,8 @@ CREATE TABLE IF NOT EXISTS agent_change (
 CREATE INDEX IF NOT EXISTS idx_agent_change_task ON agent_change (task_id);
 `
 
-// 内置文风/技能种子：固定 UUID + INSERT OR IGNORE，保证升级幂等且不可被用户改动
-// （内置条目在业务层禁止编辑删除，见 prompt-block.repo.ts）
+// 内置文风/技巧种子：固定 UUID + INSERT OR IGNORE，保证升级幂等
+// （内置条目在业务层可编辑、不可删除，见 prompt-block.repo.ts）
 const SEEDS = `
 INSERT OR IGNORE INTO style_preset (id, name, description, prompt, builtin, sort_order) VALUES
   ('00000000-0000-4000-8000-000000000001', '平实利落', '短句推进，克制准确', '语言简洁准确，多用短句，少形容词堆砌，叙事直接推进，不绕弯子。', 1, 0),
@@ -186,13 +187,24 @@ INSERT OR IGNORE INTO style_preset (id, name, description, prompt, builtin, sort
   ('00000000-0000-4000-8000-000000000004', '轻松幽默', '诙谐吐槽，不破剧情张力', '语调轻松诙谐，允许吐槽与俏皮比喻，但不破坏剧情张力，严肃场景收敛。', 1, 3);
 
 INSERT OR IGNORE INTO skill (id, name, description, prompt, builtin, sort_order) VALUES
-  ('00000000-0000-4000-8000-00000000101', '对话自然', '口语化、有角色区分度', '写对话时口语化、有个性区分度，避免书面腔；不同角色的语气、用词习惯要有差异。', 1, 0),
-  ('00000000-0000-4000-8000-00000000102', '画面感', '具体动作与环境细节', '多用具体动作、环境细节与五感描写，少用抽象总结性语句，让读者“看见”场景。', 1, 1),
-  ('00000000-0000-4000-8000-00000000103', '情绪铺垫', '爆发前先蓄势', '关键情绪爆发前先铺垫细节与小事，避免直白宣告情绪，让情绪有来处。', 1, 2),
-  ('00000000-0000-4000-8000-00000000104', '钩子结尾', '章末留悬念', '章末留下悬念或反转钩子，驱动读者继续阅读，但避免生硬的“欲知后事”式断章。', 1, 3),
-  ('00000000-0000-4000-8000-00000000105', '打斗场面', '节奏与攻防逻辑', '战斗描写注重节奏与空间感，短句加快节奏，交代攻防逻辑与代价，而非罗列招式名。', 1, 4),
-  ('00000000-0000-4000-8000-00000000106', '去 AI 腔', '避免套路化表达', '避免“仿佛在诉说”“空气中弥漫着”“不禁”等套路化表达与过度排比，用平实自然的语言。', 1, 5);
+  ('00000000-0000-4000-8000-000000000101', '对话自然', '口语化、有角色区分度', '写对话时口语化、有个性区分度，避免书面腔；不同角色的语气、用词习惯要有差异。', 1, 0),
+  ('00000000-0000-4000-8000-000000000102', '画面感', '具体动作与环境细节', '多用具体动作、环境细节与五感描写，少用抽象总结性语句，让读者“看见”场景。', 1, 1),
+  ('00000000-0000-4000-8000-000000000103', '情绪铺垫', '爆发前先蓄势', '关键情绪爆发前先铺垫细节与小事，避免直白宣告情绪，让情绪有来处。', 1, 2),
+  ('00000000-0000-4000-8000-000000000104', '钩子结尾', '章末留悬念', '章末留下悬念或反转钩子，驱动读者继续阅读，但避免生硬的“欲知后事”式断章。', 1, 3),
+  ('00000000-0000-4000-8000-000000000105', '打斗场面', '节奏与攻防逻辑', '战斗描写注重节奏与空间感，短句加快节奏，交代攻防逻辑与代价，而非罗列招式名。', 1, 4),
+  ('00000000-0000-4000-8000-000000000106', '去 AI 腔', '避免套路化表达', '避免“仿佛在诉说”“空气中弥漫着”“不禁”等套路化表达与过度排比，用平实自然的语言。', 1, 5);
 `
+
+// 历史种子把内置技巧 id 的尾段写成了 11 位（不符合 UUID 规范），这里记录旧 id 与修正后 id 的映射，
+// 供旧库就地改写，避免补种后新旧 id 并存出现重复的内置技巧。
+const LEGACY_BUILTIN_SKILL_IDS: readonly (readonly [legacyId: string, id: string])[] = [
+  ['00000000-0000-4000-8000-00000000101', '00000000-0000-4000-8000-000000000101'],
+  ['00000000-0000-4000-8000-00000000102', '00000000-0000-4000-8000-000000000102'],
+  ['00000000-0000-4000-8000-00000000103', '00000000-0000-4000-8000-000000000103'],
+  ['00000000-0000-4000-8000-00000000104', '00000000-0000-4000-8000-000000000104'],
+  ['00000000-0000-4000-8000-00000000105', '00000000-0000-4000-8000-000000000105'],
+  ['00000000-0000-4000-8000-00000000106', '00000000-0000-4000-8000-000000000106']
+]
 
 /** 获取（并按需初始化）SQLite 单例连接 */
 export function getDatabase(): Database.Database {
@@ -202,14 +214,41 @@ export function getDatabase(): Database.Database {
   db = new Database(join(dir, 'easywrite.db'))
   db.pragma('journal_mode = WAL')
   db.exec(SCHEMA)
+  // 先修正历史种子的非法 id，再补种，避免旧库出现两条重复的内置技巧
+  migrateBuiltinSkillIds(db)
   db.exec(SEEDS)
   // 幂等迁移：CREATE TABLE IF NOT EXISTS 不会给已存在的表补列，旧库需手动补列
   ensureColumn(db, 'outline_node', 'chapter_id', 'TEXT')
   ensureColumn(db, 'agent_step', 'category', "TEXT NOT NULL DEFAULT 'read'")
   ensureColumn(db, 'project', 'cover_path', "TEXT NOT NULL DEFAULT ''")
   ensureColumn(db, 'project', 'target_words', 'INTEGER NOT NULL DEFAULT 0')
+  // 文风改为项目属性：同一项目统一使用一种文风
+  ensureColumn(db, 'project', 'style_preset_id', "TEXT NOT NULL DEFAULT ''")
   migrateChapterWordCount(db)
   return db
+}
+
+/**
+ * 修正旧库中内置技巧的非法 id：直接改写主键而不是新增记录。
+ * 若目标 id 已存在（说明此前已用新 id 补种过），则旧行属于重复数据，删除即可。
+ * skill 的 id 没有被其他表外键引用，改主键不会破坏关联。
+ */
+function migrateBuiltinSkillIds(db: Database.Database): void {
+  const findBySkillId = db.prepare('SELECT 1 FROM skill WHERE id = ? AND builtin = 1')
+  const updateSkillId = db.prepare('UPDATE skill SET id = ? WHERE id = ? AND builtin = 1')
+  const deleteSkill = db.prepare('DELETE FROM skill WHERE id = ? AND builtin = 1')
+
+  const migrate = db.transaction(() => {
+    for (const [legacyId, id] of LEGACY_BUILTIN_SKILL_IDS) {
+      if (!findBySkillId.get(legacyId)) continue
+      if (findBySkillId.get(id)) {
+        deleteSkill.run(legacyId)
+        continue
+      }
+      updateSkillId.run(id, legacyId)
+    }
+  })
+  migrate()
 }
 
 /** 幂等补列：列不存在时执行 ALTER TABLE ADD COLUMN，返回是否新添加了该列 */

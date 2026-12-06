@@ -1,5 +1,6 @@
 import { useAppStore } from '@renderer/store/app'
 import { countWords } from '@renderer/lib/format'
+import { PipelineLink } from '@renderer/features/pipeline/PipelineLink'
 import { ChapterList } from './ChapterList'
 import { ChapterHeader } from './ChapterHeader'
 import { ChapterAiToolbar } from './ChapterAiToolbar'
@@ -68,11 +69,9 @@ export function ChapterWorkspace() {
               {/* AI 工具条仅编辑态出现；生成过程中隐藏，避免与「停止」冲突 */}
               {chapter.editing && !generation.streaming && (
                 <ChapterAiToolbar
-                  stylePresetId={settings.stylePresetId}
                   skillIds={settings.skillIds}
                   hasSelection={editor.hasSelection}
                   contextOpen={panels.contextOpen}
-                  onStyleChange={settings.setStylePresetId}
                   onSkillToggle={settings.toggleSkill}
                   onToggleContext={panels.toggleContext}
                   onOpenHistory={() => panels.setHistoryOpen(true)}
@@ -109,8 +108,8 @@ export function ChapterWorkspace() {
               )}
             </>
           ) : (
-            <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
-              新建一个章节，或到「一键托管」让 AI 自动成书
+            <div className="flex flex-1 items-center justify-center gap-1 text-sm text-muted-foreground">
+              新建一个章节，或到「<PipelineLink />」让 AI 自动成书
             </div>
           )}
         </div>

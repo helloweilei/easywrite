@@ -20,12 +20,16 @@ export const projectIdSchema = z.string().uuid()
 
 const genreListSchema = z.array(z.string().trim().min(1).max(20)).max(10)
 
+/** 项目文风：空串表示未指定（默认作家口吻），否则为文风预设 id */
+const projectStylePresetIdSchema = z.union([z.literal(''), z.string().uuid()])
+
 export const createProjectSchema = z.object({
   name: z.string().trim().min(1, '书名不能为空').max(100),
   synopsis: z.string().max(2000).optional(),
   genre: genreListSchema.optional(),
   cover: coverDataUrlSchema.optional(),
   targetWords: z.number().int().min(0).max(100_000_000).optional(),
+  stylePresetId: projectStylePresetIdSchema.optional(),
   status: projectStatusSchema.optional(),
   startingPoint: startingPointSchema.optional()
 })
@@ -39,6 +43,7 @@ export const updateProjectSchema = z.object({
   genre: genreListSchema.optional(),
   cover: coverDataUrlSchema.optional(),
   targetWords: z.number().int().min(0).max(100_000_000).optional(),
+  stylePresetId: projectStylePresetIdSchema.optional(),
   status: projectStatusSchema.optional()
 })
 
@@ -89,7 +94,7 @@ export type SaveChapterInput = z.infer<typeof saveChapterSchema>
 
 export const chapterIdSchema = z.string().uuid()
 
-// 生成精细控制：文风 / 技能 / 上下文注入（阶段 2）
+// 生成精细控制：写作技巧 / 上下文注入（阶段 2）；文风已提升为项目属性，不再随请求下发
 export const contextConfigSchema = z.object({
   // null = 注入全部；空数组 = 不注入
   worldSectionIds: z.array(z.string().uuid()).nullable(),
@@ -100,8 +105,6 @@ export const contextConfigSchema = z.object({
 export type ContextConfigInput = z.infer<typeof contextConfigSchema>
 
 export const generationOptionsSchema = z.object({
-  // null = 不指定文风
-  stylePresetId: z.string().uuid().nullable(),
   skillIds: z.array(z.string().uuid()).default([]),
   context: contextConfigSchema.optional()
 })
@@ -194,9 +197,17 @@ export type OutlineCreateChapterInput = z.infer<typeof outlineCreateChapterSchem
 
 // ---------------- 流水线 ----------------
 
+/** 一键托管入参：作品简介/书名已在项目中，只需可选的补充描述与生成范围控制 */
 export const pipelineRunSchema = z.object({
   projectId: projectIdSchema,
-  idea: z.string().trim().min(1, '请先描述你的创意')
+  /** 补充描述（可选）：在作品简介之外追加给 AI 的额外要求 */
+  note: z.string().trim().max(2000).optional(),
+  /** 勾选的写作技巧 id，逐章生成时注入 */
+  skillIds: z.array(z.string().uuid()).default([]),
+  /** 是否生成世界观 / 角色 / 大纲；关闭时沿用项目已有数据 */
+  generateWorld: z.boolean().default(true),
+  generateCharacters: z.boolean().default(true),
+  generateOutline: z.boolean().default(true)
 })
 
 export type PipelineRunInput = z.infer<typeof pipelineRunSchema>
@@ -256,7 +267,7 @@ export const expandCharacterSchema = z.object({
 
 export type ExpandCharacterInput = z.infer<typeof expandCharacterSchema>
 
-// ---------------- 文风预设 / 写作技能 ----------------
+// ---------------- 文风预设 / 写作技巧 ----------------
 
 export const saveStylePresetSchema = z.object({
   id: z.string().uuid().optional(),
@@ -273,7 +284,7 @@ export const saveSkillSchema = z.object({
   id: z.string().uuid().optional(),
   name: z.string().trim().min(1, '名称不能为空').max(50),
   description: z.string().trim().max(200).optional(),
-  prompt: z.string().trim().min(1, '技能指导不能为空').max(2000)
+  prompt: z.string().trim().min(1, '写作技巧指导不能为空').max(2000)
 })
 
 export type SaveSkillInput = z.infer<typeof saveSkillSchema>

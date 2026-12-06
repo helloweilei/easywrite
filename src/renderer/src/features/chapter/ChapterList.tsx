@@ -9,6 +9,7 @@ import {
 } from '@renderer/components/ui/dropdown-menu'
 import { Button } from '@renderer/components/ui/button'
 import { ConfirmDialog } from '@renderer/components/ui/confirm-dialog'
+import { PipelineLink } from '@renderer/features/pipeline/PipelineLink'
 import type { Chapter } from '@shared/types'
 import type { ChapterGroup } from '@shared/chapter-groups'
 import type { ExportFormat } from './chapter-types'
@@ -147,7 +148,7 @@ export function ChapterList({
         })}
         {groups.length === 0 && (
           <p className="px-3 py-6 text-center text-xs text-muted-foreground">
-            暂无章节，点击「新建」或运行一键托管
+            暂无章节，点击「新建」或运行 <PipelineLink />
           </p>
         )}
       </div>

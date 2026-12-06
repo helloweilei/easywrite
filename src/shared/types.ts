@@ -15,6 +15,8 @@ export interface Project {
   cover: string
   /** 目标字数；0 表示未设定 */
   targetWords: number
+  /** 项目统一文风预设 id；空串表示未指定（默认作家口吻） */
+  stylePresetId: string
   startingPoint: StartingPoint
   status: ProjectStatus
   /** 当前总字数（各章正文字数之和） */
@@ -107,7 +109,7 @@ export interface ChapterVersion {
   createdAt: string
 }
 
-// ---------------- 文风预设 / 写作技能 ----------------
+// ---------------- 文风预设 / 写作技巧 ----------------
 
 export interface StylePreset {
   id: string
@@ -141,9 +143,11 @@ export interface ContextConfig {
   includePrevSummary: boolean
 }
 
-/** 生成任务的精细控制项（文风 / 技能 / 上下文注入） */
+/**
+ * 生成任务的精细控制项（写作技巧 / 上下文注入）。
+ * 文风不再随请求下发：它已提升为项目属性，主进程按项目统一读取，保证同项目文风一致。
+ */
 export interface GenerationOptions {
-  stylePresetId: string | null
   skillIds: string[]
   context?: ContextConfig
 }

@@ -9,6 +9,7 @@ import { usePagination } from '@renderer/lib/use-pagination'
 import { useAppStore } from '@renderer/store/app'
 import { unwrap } from '@renderer/lib/ipc'
 import { IPC_EVENTS } from '@shared/ipc-channels'
+import { PipelineLink } from '@renderer/features/pipeline/PipelineLink'
 import type { Character } from '@shared/types'
 
 /** 角色视图：角色卡增删改查（默认只读，显式编辑 + 保存，删除二次确认） */
@@ -97,7 +98,7 @@ export function CharactersView() {
 
       {characters.length === 0 ? (
         <p className="rounded-xl border border-dashed border-border py-16 text-center text-sm text-muted-foreground">
-          还没有角色设定。点击「新增角色」手动添加，或运行「一键托管」由 AI 生成。
+          还没有角色设定。点击「新增角色」手动添加，或运行「<PipelineLink />」由 AI 生成。
         </p>
       ) : (
         <>

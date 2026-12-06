@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Check, Palette, Pencil, Plus, Trash2, Wrench } from 'lucide-react'
+import { Check, Pencil, Plus, Trash2, Wrench } from 'lucide-react'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -11,41 +11,30 @@ import { Button } from '@renderer/components/ui/button'
 import { unwrap } from '@renderer/lib/ipc'
 import { cn } from '@renderer/lib/utils'
 import { IPC_EVENTS } from '@shared/ipc-channels'
-import type { Skill, StylePreset } from '@shared/types'
-import { PromptBlockDialog, type PromptBlock } from '@renderer/features/skills/PromptBlockDialog'
+import type { Skill } from '@shared/types'
+import { PromptBlockDialog, type PromptBlock } from '@renderer/features/settings/PromptBlockDialog'
 
 interface GenerationSettingsProps {
-  /** 当前选中的文风预设 id；null = 不指定（默认作家口吻） */
-  stylePresetId: string | null
-  onStyleChange: (id: string | null) => void
-  /** 当前勾选的技能 id 列表 */
+  /** 当前勾选的写作技巧 id 列表 */
   skillIds: string[]
   onSkillToggle: (id: string) => void
 }
 
 /**
- * 生成设置条：文风预设（单选）+ 写作技能（多选组合）。
- * 内置条目只可选择，自定义条目支持就地新建/编辑/删除；
+ * 生成设置条：写作技巧多选组合。
+ * 文风已提升为项目属性（在「项目信息」中统一设置），此处不再提供文风选择。
  * 选择结果由父组件拼进 GenerationOptions 随生成请求下发。
  */
-export function GenerationSettings({
-  stylePresetId,
-  onStyleChange,
-  skillIds,
-  onSkillToggle
-}: GenerationSettingsProps) {
-  const [styles, setStyles] = useState<StylePreset[]>([])
+export function GenerationSettings({ skillIds, onSkillToggle }: GenerationSettingsProps) {
   const [skills, setSkills] = useState<Skill[]>([])
   const [error, setError] = useState<string | null>(null)
-  // { kind, target } 控制弹窗：target 为 null 表示新建
-  const [editing, setEditing] = useState<{ kind: 'style' | 'skill'; target: PromptBlock | null } | null>(
-    null
-  )
+  const [editing, setEditing] = useState<PromptBlock | null>(null)
+  const [creating, setCreating] = useState(false)
 
   const load = useCallback(async () => {
     try {
-      setStyles(unwrap(await window.api.style.list()))
       setSkills(unwrap(await window.api.skill.list()))
+      setError(null)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     }
@@ -53,102 +42,38 @@ export function GenerationSettings({
 
   useEffect(() => {
     void load()
-    // 自定义条目在别处（如其他窗口）增删时同步刷新
-    const offStyle = window.api.events.on(IPC_EVENTS.styleChanged, () => void load())
+    // 设置页增删改写作技巧后同步刷新，避免两处列表不一致
     const offSkill = window.api.events.on(IPC_EVENTS.skillChanged, () => void load())
-    return () => {
-      offStyle()
-      offSkill()
-    }
+    return offSkill
   }, [load])
 
-  const removeBlock = async (kind: 'style' | 'skill', id: string) => {
+  const removeSkill = async (id: string) => {
     setError(null)
     try {
-      if (kind === 'style') {
-        unwrap(await window.api.style.remove(id))
-        if (stylePresetId === id) onStyleChange(null)
-      } else {
-        unwrap(await window.api.skill.remove(id))
-        if (skillIds.includes(id)) onSkillToggle(id)
-      }
+      unwrap(await window.api.skill.remove(id))
+      if (skillIds.includes(id)) onSkillToggle(id)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     }
   }
 
-  const currentStyle = styles.find((s) => s.id === stylePresetId)
-
   return (
     <>
       <div className="flex items-center gap-2">
-        {/* 文风：单选 */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button size="sm" variant="outline" title="选择文风预设">
-              <Palette size={14} /> 文风{currentStyle ? `：${currentStyle.name}` : ''}
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-60">
-            <p className="px-2 py-1 text-xs text-muted-foreground">单选 · 选中后自动关闭</p>
-            <DropdownMenuItem onClick={() => onStyleChange(null)}>
-              <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-                {!currentStyle && <Check size={14} />}
-              </span>
-              <span className="truncate">默认（不指定）</span>
-            </DropdownMenuItem>
-            {styles.map((style) => (
-              <DropdownMenuItem key={style.id} onClick={() => onStyleChange(style.id)}>
-                <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-                  {style.id === stylePresetId && <Check size={14} />}
-                </span>
-                <span className="truncate">{style.name}</span>
-                {!style.isBuiltin && (
-                  <span className="ml-auto flex shrink-0 items-center gap-1">
-                    <Pencil
-                      size={13}
-                      className="text-muted-foreground"
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        setEditing({ kind: 'style', target: style })
-                      }}
-                    />
-                    <Trash2
-                      size={13}
-                      className="text-destructive"
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        void removeBlock('style', style.id)
-                      }}
-                    />
-                  </span>
-                )}
-              </DropdownMenuItem>
-            ))}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => setEditing({ kind: 'style', target: null })}>
-              <Plus size={14} /> 新建文风预设…
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-
-        {/* 技能：多选组合 */}
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button size="sm" variant="outline" title="选择写作技能（可组合）">
-              <Wrench size={14} /> 技能
+            <Button size="sm" variant="outline" title="选择写作技巧（可组合）">
+              <Wrench size={14} /> 写作技巧
               {skillIds.length > 0 ? `（${skillIds.length}）` : ''}
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-64">
-            {/* 多选不再关闭菜单：onSelect 阻止默认收起，可连续勾选多个技能 */}
+            {/* 多选不再关闭菜单：onSelect 阻止默认收起，可连续勾选多个技巧 */}
             <p className="px-2 py-1 text-xs text-muted-foreground">
               可多选组合 · 选择后菜单保持打开
             </p>
             {skills.length === 0 && (
-              <p className="px-2 py-1.5 text-xs text-muted-foreground">暂无技能</p>
+              <p className="px-2 py-1.5 text-xs text-muted-foreground">暂无写作技巧</p>
             )}
             {skills.map((skill) => (
               <DropdownMenuItem
@@ -171,33 +96,34 @@ export function GenerationSettings({
                 <span className="truncate" title={skill.description || skill.name}>
                   {skill.name}
                 </span>
-                {!skill.isBuiltin && (
-                  <span className="ml-auto flex shrink-0 items-center gap-1">
-                    <Pencil
-                      size={13}
-                      className="text-muted-foreground"
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        setEditing({ kind: 'skill', target: skill })
-                      }}
-                    />
+                <span className="ml-auto flex shrink-0 items-center gap-1">
+                  <Pencil
+                    size={13}
+                    className="text-muted-foreground"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setEditing(skill as PromptBlock)
+                    }}
+                  />
+                  {/* 内置技巧可编辑但不可删除，删除入口仅对自定义条目开放 */}
+                  {!skill.isBuiltin && (
                     <Trash2
                       size={13}
                       className="text-destructive"
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation()
-                        void removeBlock('skill', skill.id)
+                        void removeSkill(skill.id)
                       }}
                     />
-                  </span>
-                )}
+                  )}
+                </span>
               </DropdownMenuItem>
             ))}
             <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => setEditing({ kind: 'skill', target: null })}>
-              <Plus size={14} /> 新建技能…
+            <DropdownMenuItem onClick={() => setCreating(true)}>
+              <Plus size={14} /> 新建写作技巧…
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -205,12 +131,16 @@ export function GenerationSettings({
         {error && <span className="text-xs text-destructive">{error}</span>}
       </div>
 
-      {editing && (
+      {(creating || editing) && (
         <PromptBlockDialog
           open
-          onOpenChange={(open) => !open && setEditing(null)}
-          kind={editing.kind}
-          initial={editing.target}
+          onOpenChange={(open) => {
+            if (open) return
+            setCreating(false)
+            setEditing(null)
+          }}
+          kind="skill"
+          initial={editing}
           onSaved={() => void load()}
         />
       )}

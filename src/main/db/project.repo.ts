@@ -17,6 +17,7 @@ interface ProjectRow {
   genre: string
   cover_path: string
   target_words: number
+  style_preset_id: string
   starting_point: string
   status: string
   created_at: string
@@ -43,6 +44,7 @@ function toProject(row: ProjectWithStatsRow): Project {
     genre: parseJSON(row.genre) ?? [],
     cover: readProjectCoverDataUrl(row.id, row.cover_path),
     targetWords: row.target_words ?? 0,
+    stylePresetId: row.style_preset_id ?? '',
     startingPoint: row.starting_point as Project['startingPoint'],
     status: normalizeStatus(row.status),
     wordCount: row.word_count ?? 0,
@@ -91,11 +93,12 @@ export function createProject(input: CreateProjectInput): Project {
   const startingPoint = input.startingPoint ?? 'blank'
   const genre = input.genre ?? []
   const synopsis = input.synopsis ?? ''
+  const stylePresetId = input.stylePresetId ?? ''
 
   getDatabase()
     .prepare(
-      `INSERT INTO project (id, name, synopsis, genre, cover_path, target_words, starting_point, status, created_at, updated_at)
-       VALUES (@id, @name, @synopsis, @genre, @cover_path, @target_words, @starting_point, @status, @created_at, @updated_at)`
+      `INSERT INTO project (id, name, synopsis, genre, cover_path, target_words, style_preset_id, starting_point, status, created_at, updated_at)
+       VALUES (@id, @name, @synopsis, @genre, @cover_path, @target_words, @style_preset_id, @starting_point, @status, @created_at, @updated_at)`
     )
     .run({
       id,
@@ -104,6 +107,7 @@ export function createProject(input: CreateProjectInput): Project {
       genre: stringifyJSON(genre),
       cover_path: coverPath,
       target_words: targetWords,
+      style_preset_id: stylePresetId,
       starting_point: startingPoint,
       status,
       created_at: now,
@@ -117,6 +121,7 @@ export function createProject(input: CreateProjectInput): Project {
     genre,
     cover: input.cover ?? '',
     targetWords,
+    stylePresetId,
     startingPoint,
     status,
     wordCount: 0,
@@ -140,15 +145,16 @@ export function updateProject(input: UpdateProjectInput): Project {
   const coverPath =
     input.cover !== undefined ? saveProjectCover(input.id, input.cover) : existing.cover_path
   const targetWords = input.targetWords ?? existing.target_words
+  const stylePresetId = input.stylePresetId ?? existing.style_preset_id
   const status = input.status ?? existing.status
 
   getDatabase()
     .prepare(
       `UPDATE project
-       SET name = ?, synopsis = ?, genre = ?, cover_path = ?, target_words = ?, status = ?, updated_at = ?
+       SET name = ?, synopsis = ?, genre = ?, cover_path = ?, target_words = ?, style_preset_id = ?, status = ?, updated_at = ?
        WHERE id = ?`
     )
-    .run(name, synopsis, genre, coverPath, targetWords, status, now, input.id)
+    .run(name, synopsis, genre, coverPath, targetWords, stylePresetId, status, now, input.id)
 
   return getProject(input.id)
 }

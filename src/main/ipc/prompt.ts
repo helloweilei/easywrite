@@ -5,7 +5,7 @@ import * as promptRepo from '../db/prompt-block.repo'
 import { broadcast } from '../utils/events'
 import { handle } from './shared'
 
-/** 提示词素材 IPC：文风预设与写作技能（共用 prompt-block.repo） */
+/** 提示词素材 IPC：文风预设与写作技巧（共用 prompt-block.repo） */
 export function registerPromptHandlers(): void {
   handle(IPC_CHANNELS.style.list, z.undefined(), () => promptRepo.listStyles())
   handle(IPC_CHANNELS.style.save, saveStylePresetSchema, (input) => {

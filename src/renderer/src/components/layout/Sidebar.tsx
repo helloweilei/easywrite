@@ -7,8 +7,7 @@ import {
   Settings,
   Sparkles,
   Sun,
-  Users,
-  Wrench
+  Users
 } from 'lucide-react'
 import { useThemeStore } from '@renderer/store/theme'
 import { useAppStore, type AppView } from '@renderer/store/app'
@@ -17,7 +16,7 @@ import { cn } from '@renderer/lib/utils'
 const iconButton =
   'flex h-10 w-10 items-center justify-center rounded-lg transition-colors'
 
-/** 左侧主导航：项目 / 世界观 / 角色 / 大纲 / 创作 / 托管 / 技能 + 底部主题与设置 */
+/** 左侧主导航：项目 / 世界观 / 角色 / 大纲 / 创作 / 托管 + 底部主题与设置 */
 export function Sidebar() {
   const { theme, toggle } = useThemeStore()
   const view = useAppStore((s) => s.view)
@@ -32,9 +31,7 @@ export function Sidebar() {
     { key: 'characters', label: '角色', icon: Users, disabled: !projectId },
     { key: 'outline', label: '大纲', icon: ListTree, disabled: !projectId },
     { key: 'chapters', label: '创作', icon: BookOpen, disabled: !projectId },
-    { key: 'pipeline', label: '托管', icon: Sparkles, disabled: !projectId },
-    // 技能/文风为全局能力（跨项目复用），未打开项目也可管理
-    { key: 'skills', label: '技能', icon: Wrench }
+    { key: 'pipeline', label: '托管', icon: Sparkles, disabled: !projectId }
   ]
 
   return (
