@@ -7,7 +7,6 @@ interface ChapterHeaderProps {
   title: string
   editing: boolean
   saved: boolean
-  notice: string | null
   wordCount: number
   streaming: boolean
   contextOpen: boolean
@@ -29,7 +28,6 @@ export function ChapterHeader({
   title,
   editing,
   saved,
-  notice,
   wordCount,
   streaming,
   contextOpen,
@@ -57,11 +55,6 @@ export function ChapterHeader({
       {/* 不设 shrink-0：窄列时整组折到下一行，避免横向溢出压到上下文面板 */}
       <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
         {saved && <span className="text-xs text-success">已保存</span>}
-        {notice && (
-          <span className="max-w-[240px] truncate text-xs text-success" title={notice}>
-            {notice}
-          </span>
-        )}
         <span className="text-xs tabular-nums text-muted-foreground">{wordCount} 字</span>
         {streaming ? (
           <Button size="sm" variant="danger" title="停止当前 AI 生成" onClick={onStop}>

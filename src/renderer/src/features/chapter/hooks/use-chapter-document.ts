@@ -28,7 +28,6 @@ export interface ChapterDocumentController {
   content: string
   editing: boolean
   saved: boolean
-  notice: string | null
   error: string | null
   setTitle: (title: string) => void
   setContent: Dispatch<SetStateAction<string>>
@@ -44,8 +43,6 @@ export interface ChapterDocumentController {
   create: (title: string) => Promise<void>
   /** AI 建章：同时生成本章大纲并建立关联；失败返回 null（错误已上报） */
   createWithOutline: (title?: string) => Promise<ChapterWithOutlineResult | null>
-  /** 就地提示（非错误类信息，如大纲生成失败） */
-  notify: (message: string) => void
   remove: (chapter: Chapter) => Promise<void>
   startEdit: () => void
   cancelEdit: () => void
@@ -74,13 +71,13 @@ export function useChapterDocument(projectId: string | null): ChapterDocumentCon
   // 大纲节点只用于把章节按卷分组；读不到时退化为「默认卷」，不阻塞章节浏览
   const [outlineNodes, setOutlineNodes] = useState<OutlineNode[]>([])
 
-  const { saved, notice, flashSaved, flashNotice } = useChapterFeedback()
+  const { saved, flashSaved } = useChapterFeedback()
 
   const reportError = useCallback((cause: unknown) => {
     setError(cause instanceof Error ? cause.message : String(cause))
   }, [])
 
-  const chapterIo = useChapterIo({ projectId, currentId, onNotice: flashNotice, onError: reportError })
+  const chapterIo = useChapterIo({ projectId, currentId, onError: reportError })
 
   const loadChapters = useCallback(async () => {
     if (!projectId) return [] as Chapter[]
@@ -254,7 +251,6 @@ export function useChapterDocument(projectId: string | null): ChapterDocumentCon
     content,
     editing,
     saved,
-    notice,
     error,
     setTitle,
     setContent,
@@ -265,7 +261,6 @@ export function useChapterDocument(projectId: string | null): ChapterDocumentCon
     reload,
     create,
     createWithOutline,
-    notify: flashNotice,
     remove,
     startEdit,
     cancelEdit,

@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState, type RefObject } from 'react'
+import { toast } from '@renderer/store/toast'
 import { useChapterDocument, type ChapterDocumentController } from './use-chapter-document'
 import { useChapterGeneration, type ChapterGeneration } from './use-chapter-generation'
 import { useChapterSelection, type ChapterSelection } from './use-chapter-selection'
@@ -63,7 +64,7 @@ export function useChapterWorkspace(projectId: string | null): ChapterWorkspaceC
     [openDocument, clearSelection]
   )
 
-  const { createWithOutline, notify } = document
+  const { createWithOutline } = document
   const { generateNewChapter } = generation
   /**
    * AI 建章：主进程先建章 + 生成细纲并落库，再由渲染进程拿到 chapterId 后启动正文生成。
@@ -73,13 +74,13 @@ export function useChapterWorkspace(projectId: string | null): ChapterWorkspaceC
     async (title?: string) => {
       const created = await createWithOutline(title)
       if (!created) return
-      if (created.warning) notify(created.warning)
+      if (created.warning) toast.error(created.warning)
       // 丢了细纲说明大纲没生成成功（多为模型不可用），此时再发起正文生成只会立刻失败
       if (!created.nodeId) return
       await nextFrame()
       generateNewChapter(created.chapterId)
     },
-    [createWithOutline, notify, generateNewChapter]
+    [createWithOutline, generateNewChapter]
   )
 
   return {

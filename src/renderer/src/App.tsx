@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { Toaster } from '@renderer/components/ui/toaster'
 import { Layout } from './app/Layout'
 import { useThemeStore } from './store/theme'
 import { useAppStore } from './store/app'
@@ -26,14 +27,18 @@ export default function App() {
   const inProject = Boolean(projectId)
 
   return (
-    <Layout>
-      {view === 'home' && <ProjectHome />}
-      {view === 'settings' && <SettingsView />}
-      {inProject && view === 'world' && <WorldView />}
-      {inProject && view === 'characters' && <CharactersView />}
-      {inProject && view === 'chapters' && <ChapterWorkspace />}
-      {inProject && view === 'outline' && <OutlineView />}
-      {inProject && view === 'pipeline' && <PipelineView />}
-    </Layout>
+    <>
+      <Layout>
+        {view === 'home' && <ProjectHome />}
+        {view === 'settings' && <SettingsView />}
+        {inProject && view === 'world' && <WorldView />}
+        {inProject && view === 'characters' && <CharactersView />}
+        {inProject && view === 'chapters' && <ChapterWorkspace />}
+        {inProject && view === 'outline' && <OutlineView />}
+        {inProject && view === 'pipeline' && <PipelineView />}
+      </Layout>
+      {/* 轻提示浮层与主布局并列，使用 fixed 定位，不挤占任何内容空间 */}
+      <Toaster />
+    </>
   )
 }

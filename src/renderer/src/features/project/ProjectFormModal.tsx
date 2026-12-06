@@ -21,13 +21,8 @@ import { useProjectStore } from '@renderer/store/project'
 import { unwrap } from '@renderer/lib/ipc'
 import { cn } from '@renderer/lib/utils'
 import { IPC_EVENTS } from '@shared/ipc-channels'
-import type { ProjectStatus, ProjectSummary, StartingPoint, StylePreset } from '@shared/types'
-import {
-  GENRE_PRESETS,
-  MAX_GENRE_COUNT,
-  PROJECT_STATUS_OPTIONS,
-  STARTING_POINT_OPTIONS
-} from './project-meta'
+import type { ProjectStatus, ProjectSummary, StylePreset } from '@shared/types'
+import { GENRE_PRESETS, MAX_GENRE_COUNT, PROJECT_STATUS_OPTIONS } from './project-meta'
 
 interface ProjectFormModalProps {
   open: boolean
@@ -49,7 +44,6 @@ export function ProjectFormModal({ open, project, onClose }: ProjectFormModalPro
   const [customGenre, setCustomGenre] = useState('')
   const [status, setStatus] = useState<ProjectStatus>('draft')
   const [targetWordsText, setTargetWordsText] = useState('')
-  const [startingPoint, setStartingPoint] = useState<StartingPoint>('blank')
   // 项目统一文风：空串表示未指定（默认作家口吻）
   const [stylePresetId, setStylePresetId] = useState('')
   const [styles, setStyles] = useState<StylePreset[]>([])
@@ -66,7 +60,6 @@ export function ProjectFormModal({ open, project, onClose }: ProjectFormModalPro
       setGenre(project.genre)
       setStatus(project.status)
       setTargetWordsText(project.targetWords > 0 ? String(project.targetWords) : '')
-      setStartingPoint(project.startingPoint)
       setStylePresetId(project.stylePresetId)
     } else {
       setName('')
@@ -75,7 +68,6 @@ export function ProjectFormModal({ open, project, onClose }: ProjectFormModalPro
       setGenre([])
       setStatus('draft')
       setTargetWordsText('')
-      setStartingPoint('blank')
       setStylePresetId('')
     }
     setCustomGenre('')
@@ -197,8 +189,7 @@ export function ProjectFormModal({ open, project, onClose }: ProjectFormModalPro
           cover: cover || undefined,
           targetWords,
           stylePresetId,
-          status,
-          startingPoint
+          status
         })
       }
       onClose()
@@ -224,7 +215,7 @@ export function ProjectFormModal({ open, project, onClose }: ProjectFormModalPro
           <DialogDescription>
             {isEdit
               ? '调整作品封面、类型、写作状态与简介，随时同步到作品列表。'
-              : '设置作品基本信息并选择起步方式，之后可随时修改。'}
+              : '设置作品基本信息，创建后可在作品卡片上随时修改。'}
           </DialogDescription>
         </DialogHeader>
 
@@ -425,34 +416,8 @@ export function ProjectFormModal({ open, project, onClose }: ProjectFormModalPro
             />
           </label>
 
-          {!isEdit && (
-            <div className="flex flex-col gap-1.5">
-              <span className="text-sm text-muted-foreground">起步方式</span>
-              <div className="flex gap-2">
-                {STARTING_POINT_OPTIONS.map((item) => {
-                  const active = startingPoint === item.value
-                  return (
-                    <button
-                      key={item.value}
-                      type="button"
-                      onClick={() => setStartingPoint(item.value)}
-                      className={cn(
-                        'flex-1 rounded-md border px-3 py-2 text-sm transition-colors',
-                        active
-                          ? 'border-primary bg-primary text-primary-foreground'
-                          : 'border-input text-foreground hover:bg-accent hover:text-accent-foreground'
-                      )}
-                    >
-                      {item.label}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-          )}
-
-            {error && <p className="text-sm text-destructive">{error}</p>}
-          </DialogBody>
+          {error && <p className="text-sm text-destructive">{error}</p>}
+        </DialogBody>
 
           <DialogFooter>
             <Button variant="ghost" onClick={onClose}>

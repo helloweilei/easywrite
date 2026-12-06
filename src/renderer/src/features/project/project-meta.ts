@@ -1,5 +1,5 @@
 import type { TagProps } from '@renderer/components/ui/tag'
-import type { ProjectStatus, StartingPoint } from '@shared/types'
+import type { ProjectStatus } from '@shared/types'
 
 /** 写作状态展示元信息：统一标签文案与语义色 */
 export const PROJECT_STATUS_META: Record<
@@ -16,13 +16,6 @@ export const PROJECT_STATUS_OPTIONS: { value: ProjectStatus; label: string }[] =
   { value: 'draft', label: '草稿' },
   { value: 'completed', label: '完结' },
   { value: 'abandoned', label: '废弃' }
-]
-
-/** 作品起步方式选项（新建作品时选择） */
-export const STARTING_POINT_OPTIONS: { value: StartingPoint; label: string }[] = [
-  { value: 'auto', label: '一键托管' },
-  { value: 'outline', label: '自建大纲' },
-  { value: 'blank', label: '空白起步' }
 ]
 
 /** 常见作品类型预设，支持快速点选与自定义补充 */

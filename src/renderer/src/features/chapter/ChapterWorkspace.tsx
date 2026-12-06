@@ -53,7 +53,6 @@ export function ChapterWorkspace() {
                 title={chapter.title}
                 editing={chapter.editing}
                 saved={chapter.saved}
-                notice={chapter.notice}
                 wordCount={countWords(chapter.content)}
                 streaming={generation.streaming}
                 contextOpen={panels.contextOpen}
