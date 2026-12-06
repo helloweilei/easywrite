@@ -16,6 +16,7 @@ import type {
   AgentStep,
   AgentTask,
   Conversation,
+  ConversationMessage,
   IpcResult
 } from '@shared/types'
 import type {
@@ -176,7 +177,7 @@ const api = {
     conversations: (projectId: string) =>
       invoke<Conversation[]>(IPC_CHANNELS.agent.conversations, { projectId }),
     messages: (conversationId: string) =>
-      invoke<unknown[]>(IPC_CHANNELS.agent.messages, { conversationId }),
+      invoke<ConversationMessage[]>(IPC_CHANNELS.agent.messages, { conversationId }),
     task: (taskId: string) =>
       invoke<{ task: AgentTask; steps: AgentStep[] }>(IPC_CHANNELS.agent.task, { taskId })
   },

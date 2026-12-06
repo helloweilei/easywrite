@@ -2,6 +2,15 @@ import { broadcast } from '../utils/events'
 import { IPC_EVENTS } from '@shared/ipc-channels'
 import { getActiveModel } from '../db/model.repo'
 import * as agentRepo from '../db/agent.repo'
+import * as chapterRepo from '../db/chapter.repo'
+import * as outlineRepo from '../db/outline.repo'
+import * as conversationRepo from '../db/conversation.repo'
+import {
+  collectReferencedChapterOrders,
+  describeAgentTargets,
+  parseAgentTargets,
+  type BookSnapshot
+} from './targets'
 import { buildAgentSystemPrompt } from './context'
 import { buildToolDefinitions, getTool, type AgentTool, type AgentToolContext } from './registry'
 import { truncateToolResult } from './summary'
@@ -22,7 +31,7 @@ import {
   type ParsedToolCall
 } from './protocol'
 import type { AgentMessage } from '../llm/client'
-import type { AgentConfirmDecision, AgentTrustScope } from '@shared/types'
+import type { AgentConfirmDecision, AgentTarget, AgentTrustScope } from '@shared/types'
 
 // 单任务运行约束：默认最多 12 步；单步超时与 token 预算在后续迭代接入（先保证取消与步数上限）
 const MAX_STEPS = 12
@@ -61,26 +70,110 @@ export function confirmAgentStep(stepId: string, decision: AgentConfirmDecision)
   }
 }
 
-function emitTask(taskId: string, status: string, steps: number, error?: string | null): void {
-  broadcast(IPC_EVENTS.agentTask, { taskId, status, steps, error: error ?? null })
+function emitTask(
+  taskId: string,
+  conversationId: string,
+  status: string,
+  steps: number,
+  error?: string | null
+): void {
+  // conversationId 随任务状态回传，渲染层据此把新会话挂到当前面板
+  broadcast(IPC_EVENTS.agentTask, {
+    taskId,
+    conversationId,
+    status,
+    steps,
+    error: error ?? null
+  })
+}
+
+/** 任务入参：会话可选（缺省时新建），targets 可选（渲染层已解析时直接使用） */
+export interface AgentRunInput {
+  projectId: string
+  goal: string
+  conversationId?: string
+  targets?: AgentTarget[]
+}
+
+/**
+ * 组装解析 @ 引用所需的书籍快照。
+ * 只为「被提到的章节」加载正文，避免一次任务把全书正文读进内存。
+ */
+function buildBookSnapshot(projectId: string, goal: string): BookSnapshot {
+  const orders = new Set(collectReferencedChapterOrders(goal))
+  const chapters = chapterRepo.listChapters(projectId).map((chapter) => ({
+    id: chapter.id,
+    title: chapter.title,
+    order: chapter.order,
+    ...(orders.has(chapter.order) ? { content: chapterRepo.getChapter(chapter.id).content } : {})
+  }))
+  const nodes = outlineRepo.getOutline(projectId).map((node) => ({
+    id: node.id,
+    type: node.type,
+    title: node.title,
+    order: node.order,
+    chapterId: node.chapterId
+  }))
+  return { chapters, nodes }
+}
+
+/** 解析目标并生成提示行；解析失败不影响任务执行（模型仍能读到原文） */
+function resolveTargets(
+  projectId: string,
+  goal: string,
+  provided?: AgentTarget[]
+): { targets: AgentTarget[]; lines: string[] } {
+  try {
+    const book = buildBookSnapshot(projectId, goal)
+    const targets = provided?.length ? provided : parseAgentTargets(goal, book)
+    return { targets, lines: describeAgentTargets(targets, book) }
+  } catch (err) {
+    console.warn('[agent] 解析 @ 引用失败，按无引用继续', err)
+    return { targets: [], lines: [] }
+  }
 }
 
 /**
  * 执行一个 Agent 任务：计划-执行循环。
- * read 工具直接执行；write/delete 走确认流程（迭代 1 未注册写工具，分支预留）。
- * 工具入参校验失败或执行异常时，把错误文本回喂模型让其自我修正，并继续循环。
+ * read 工具直接执行；write/delete 走确认流程。
+ * 用户消息、工具结果与最终答复写入会话表，供面板回看与切换会话。
  */
-export async function runAgentTask(projectId: string, goal: string): Promise<void> {
-  const task = agentRepo.createTask({ projectId, goal })
+export async function runAgentTask(input: AgentRunInput): Promise<void> {
+  const { projectId, goal } = input
+  const conversation = input.conversationId
+    ? conversationRepo.getConversation(input.conversationId)
+    : conversationRepo.createConversation({
+        projectId,
+        title: conversationRepo.deriveConversationTitle(goal)
+      })
+  // 会话必须属于当前项目，避免不同作品的消息串到一起
+  if (conversation.projectId !== projectId) throw new Error('会话不属于当前项目')
+
+  conversationRepo.appendMessage({ conversationId: conversation.id, role: 'user', content: goal })
+  const task = agentRepo.createTask({ projectId, goal, conversationId: conversation.id })
   const controller = new AbortController()
   registry.set(task.id, controller)
+
+  const emit = (status: string, steps: number, error?: string | null): void =>
+    emitTask(task.id, conversation.id, status, steps, error)
+
+  /** 最终答复落库（空文本不落，避免历史里出现空气泡） */
+  const persistReply = (content: string): void => {
+    if (!content.trim()) return
+    conversationRepo.appendMessage({
+      conversationId: conversation.id,
+      role: 'assistant',
+      content
+    })
+  }
 
   const model = getActiveModel()
   const tools = buildToolDefinitions()
   // finish 工具只出现在 native 模式的 tools 参数里（react 模式用 {"final":...} 显式结束，无需它）
   const toolsWithFinish = [...tools, buildFinishToolDefinition()]
+  const { lines: targetLines } = resolveTargets(projectId, goal, input.targets)
   const messages: AgentMessage[] = [
-    { role: 'system', content: buildAgentSystemPrompt(projectId) },
+    { role: 'system', content: buildAgentSystemPrompt(projectId, targetLines) },
     { role: 'user', content: goal }
   ]
 
@@ -93,12 +186,12 @@ export async function runAgentTask(projectId: string, goal: string): Promise<voi
   let trustScope: AgentTrustScope = 'none'
 
   try {
-    emitTask(task.id, 'running', 0)
+    emit('running', 0)
 
     while (true) {
       if (controller.signal.aborted) {
         agentRepo.updateTask(task.id, { status: 'cancelled', finishedAt: new Date().toISOString() })
-        emitTask(task.id, 'cancelled', stepCount)
+        emit('cancelled', stepCount)
         return
       }
       if (stepCount >= MAX_STEPS) {
@@ -138,7 +231,7 @@ export async function runAgentTask(projectId: string, goal: string): Promise<voi
       } catch (err) {
         if (controller.signal.aborted) {
           agentRepo.updateTask(task.id, { status: 'cancelled', finishedAt: new Date().toISOString() })
-          emitTask(task.id, 'cancelled', stepCount)
+          emit('cancelled', stepCount)
           return
         }
         // 原生模式首次调用即报 400/404，判定端点不支持 tools，降级并重试当前轮
@@ -235,6 +328,7 @@ export async function runAgentTask(projectId: string, goal: string): Promise<voi
           broadcast(IPC_EVENTS.agentDelta, { taskId: task.id, delta: finalContent })
         }
         messages.push({ role: 'assistant', content: finalContent || null })
+        persistReply(finalContent)
         break
       }
 
@@ -259,7 +353,7 @@ export async function runAgentTask(projectId: string, goal: string): Promise<voi
         }
         if (controller.signal.aborted) {
           agentRepo.updateTask(task.id, { status: 'cancelled', finishedAt: new Date().toISOString() })
-          emitTask(task.id, 'cancelled', stepCount)
+          emit('cancelled', stepCount)
           return
         }
 
@@ -272,7 +366,7 @@ export async function runAgentTask(projectId: string, goal: string): Promise<voi
           category: tool?.category ?? 'read',
           args: call.arguments
         })
-        emitTask(task.id, 'running', stepCount)
+        emit('running', stepCount)
         broadcast(IPC_EVENTS.agentStep, { taskId: task.id, step })
 
         const { resultText, fullResult, status, trustScope: nextTrust } = await executeCall(
@@ -290,18 +384,28 @@ export async function runAgentTask(projectId: string, goal: string): Promise<voi
         broadcast(IPC_EVENTS.agentStep, { taskId: task.id, step: finished })
 
         messages.push({ role: 'tool', tool_call_id: call.id, content: resultText })
+        // 工具留痕写入会话：刷新后仍能看到「这一步做了什么、结果如何」
+        conversationRepo.appendMessage({
+          conversationId: conversation.id,
+          role: 'tool',
+          content: resultText,
+          toolResults: [
+            { toolCallId: call.id, tool: call.name, ok: status === 'success', summary: resultText }
+          ]
+        })
       }
 
       if (finishAnswer) {
         // 显式结束：answer 即最终答复。answer 在调用参数中不经流式回调，需手动广播给 UI
         broadcast(IPC_EVENTS.agentDelta, { taskId: task.id, delta: finishAnswer })
         messages.push({ role: 'assistant', content: finishAnswer })
+        persistReply(finishAnswer)
         break
       }
     }
 
     agentRepo.updateTask(task.id, { status: 'done', finishedAt: new Date().toISOString() })
-    emitTask(task.id, 'done', stepCount)
+    emit('done', stepCount)
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     console.error(`[agent:${task.id}] 任务失败`, err)
@@ -310,7 +414,7 @@ export async function runAgentTask(projectId: string, goal: string): Promise<voi
       error: message,
       finishedAt: new Date().toISOString()
     })
-    emitTask(task.id, 'failed', stepCount, message)
+    emit('failed', stepCount, message)
   } finally {
     registry.delete(task.id)
   }

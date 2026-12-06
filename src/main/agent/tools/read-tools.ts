@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { registerTool } from '../registry'
 import { createFingerprint } from '../fingerprint'
+import { getChapterNumber } from '../chapter-number'
 import * as chapterRepo from '../../db/chapter.repo'
 import * as outlineRepo from '../../db/outline.repo'
 import * as contentRepo from '../../db/content.repo'
@@ -40,10 +41,11 @@ export function registerReadTools(): void {
     run: async (_input, ctx) => {
       const chapters = chapterRepo.listChapters(ctx.projectId)
       return {
-        chapters: chapters.map((c) => ({
+        chapters: chapters.map((c, index) => ({
           id: c.id,
           title: c.title,
-          order: c.order,
+          // 对模型暴露的章节序号从 1 开始（与 UI、@ 引用一致）
+          order: index + 1,
           // 列表场景下 80 字足以判断章节内容，避免多章摘要叠加撑爆上下文
           summary: c.summary.length > 80 ? `${c.summary.slice(0, 80)}…` : c.summary,
           status: c.status
@@ -72,7 +74,7 @@ export function registerReadTools(): void {
       return {
         chapterId: chapter.id,
         title: chapter.title,
-        order: chapter.order,
+        order: getChapterNumber(ctx.projectId, chapter.id),
         summary: chapter.summary,
         content,
         length: chapter.content.length,
@@ -97,6 +99,9 @@ export function registerReadTools(): void {
         ? [chapterRepo.getChapter(input.chapterId)]
         : chapterRepo.listChapters(ctx.projectId).map((c) => chapterRepo.getChapter(c.id))
 
+      const numbers = new Map(
+        chapterRepo.listChapters(ctx.projectId).map((chapter, index) => [chapter.id, index + 1])
+      )
       const limit = input.limit ?? 10
       const matches: { chapterId: string; title: string; order: number; snippet: string }[] = []
       for (const chapter of chapters) {
@@ -107,7 +112,7 @@ export function registerReadTools(): void {
         matches.push({
           chapterId: chapter.id,
           title: chapter.title,
-          order: chapter.order,
+          order: numbers.get(chapter.id) ?? 0,
           snippet: chapter.content.slice(start, end)
         })
         if (matches.length >= limit) break

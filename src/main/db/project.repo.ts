@@ -18,6 +18,7 @@ interface ProjectRow {
   cover_path: string
   target_words: number
   style_preset_id: string
+  skill_ids: string
   starting_point: string
   status: string
   created_at: string
@@ -45,6 +46,7 @@ function toProject(row: ProjectWithStatsRow): Project {
     cover: readProjectCoverDataUrl(row.id, row.cover_path),
     targetWords: row.target_words ?? 0,
     stylePresetId: row.style_preset_id ?? '',
+    skillIds: parseJSON<string[]>(row.skill_ids) ?? [],
     startingPoint: row.starting_point as Project['startingPoint'],
     status: normalizeStatus(row.status),
     wordCount: row.word_count ?? 0,
@@ -122,6 +124,7 @@ export function createProject(input: CreateProjectInput): Project {
     cover: input.cover ?? '',
     targetWords,
     stylePresetId,
+    skillIds: [],
     startingPoint,
     status,
     wordCount: 0,
@@ -146,15 +149,16 @@ export function updateProject(input: UpdateProjectInput): Project {
     input.cover !== undefined ? saveProjectCover(input.id, input.cover) : existing.cover_path
   const targetWords = input.targetWords ?? existing.target_words
   const stylePresetId = input.stylePresetId ?? existing.style_preset_id
+  const skillIds = input.skillIds !== undefined ? stringifyJSON(input.skillIds) : existing.skill_ids
   const status = input.status ?? existing.status
 
   getDatabase()
     .prepare(
       `UPDATE project
-       SET name = ?, synopsis = ?, genre = ?, cover_path = ?, target_words = ?, style_preset_id = ?, status = ?, updated_at = ?
+       SET name = ?, synopsis = ?, genre = ?, cover_path = ?, target_words = ?, style_preset_id = ?, skill_ids = ?, status = ?, updated_at = ?
        WHERE id = ?`
     )
-    .run(name, synopsis, genre, coverPath, targetWords, stylePresetId, status, now, input.id)
+    .run(name, synopsis, genre, coverPath, targetWords, stylePresetId, skillIds, status, now, input.id)
 
   return getProject(input.id)
 }

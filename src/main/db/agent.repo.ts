@@ -215,7 +215,7 @@ export function listSteps(taskId: string): AgentStep[] {
 /** 记录一次写操作的前后快照，供任务级撤销逆序恢复 */
 export function recordChange(input: {
   taskId: string
-  entity: 'chapter' | 'outline' | 'world' | 'character'
+  entity: 'chapter' | 'outline' | 'world' | 'character' | 'style' | 'skill'
   entityId: string
   before: string
   after: string

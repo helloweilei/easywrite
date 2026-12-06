@@ -17,6 +17,8 @@ export interface Project {
   targetWords: number
   /** 项目统一文风预设 id；空串表示未指定（默认作家口吻） */
   stylePresetId: string
+  /** 项目默认写作技巧 id 列表；生成请求未显式指定技巧时使用 */
+  skillIds: string[]
   startingPoint: StartingPoint
   status: ProjectStatus
   /** 当前总字数（各章正文字数之和） */
@@ -247,7 +249,8 @@ export interface AgentStep {
 
 /** 写操作确认卡的渲染依据：段落级 before/after diff */
 export interface AgentChangePreview {
-  entity: 'chapter' | 'outline' | 'world' | 'character'
+  /** style / skill 属于配置类改动（项目文风、项目默认技巧） */
+  entity: 'chapter' | 'outline' | 'world' | 'character' | 'style' | 'skill'
   entityId: string
   /** 展示用标题，如「第 3 章 · 第 2 段」 */
   label: string
@@ -274,4 +277,34 @@ export interface Conversation {
   title: string
   createdAt: string
   updatedAt: string
+}
+
+/** 会话消息的角色：user/assistant 为对话，tool 为一次工具调用的结果留痕 */
+export type ConversationMessageRole = 'user' | 'assistant' | 'tool'
+
+/** 消息里记录的工具调用（arguments 为 JSON 字符串，便于原样回放） */
+export interface ConversationToolCall {
+  id: string
+  name: string
+  arguments: string
+}
+
+/** 消息里记录的工具结果摘要 */
+export interface ConversationToolResult {
+  toolCallId: string
+  /** 工具名（如 chapter.read），用于历史回看时标注来源 */
+  tool?: string
+  ok: boolean
+  summary: string
+}
+
+/** 持久化的会话消息：刷新/切换会话后可还原时间线 */
+export interface ConversationMessage {
+  id: string
+  conversationId: string
+  role: ConversationMessageRole
+  content: string
+  toolCalls: ConversationToolCall[] | null
+  toolResults: ConversationToolResult[] | null
+  createdAt: string
 }

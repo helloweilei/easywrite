@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS project (
   cover_path      TEXT NOT NULL DEFAULT '',
   target_words    INTEGER NOT NULL DEFAULT 0,
   style_preset_id TEXT NOT NULL DEFAULT '',
+  skill_ids       TEXT NOT NULL DEFAULT '[]',
   starting_point  TEXT NOT NULL DEFAULT 'blank',
   status          TEXT NOT NULL DEFAULT 'draft',
   created_at      TEXT NOT NULL,
@@ -224,6 +225,8 @@ export function getDatabase(): Database.Database {
   ensureColumn(db, 'project', 'target_words', 'INTEGER NOT NULL DEFAULT 0')
   // 文风改为项目属性：同一项目统一使用一种文风
   ensureColumn(db, 'project', 'style_preset_id', "TEXT NOT NULL DEFAULT ''")
+  // 项目默认写作技巧（JSON 数组）：Agent 可批量应用，生成时作为未显式指定技巧的回退
+  ensureColumn(db, 'project', 'skill_ids', "TEXT NOT NULL DEFAULT '[]'")
   migrateChapterWordCount(db)
   return db
 }

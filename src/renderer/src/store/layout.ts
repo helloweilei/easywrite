@@ -6,10 +6,10 @@ export const CHAT_MIN_WIDTH = 260
 export const CHAT_MAX_WIDTH = 1200
 export const CHAT_DEFAULT_WIDTH = 320
 
-// Agent 输入区高度约束：最矮保持单行可用，最高不过半屏
-export const COMPOSER_MIN_HEIGHT = 64
+// Agent 输入区高度约束：工具条压紧后最矮仍可容纳两行正文；最高不过半屏
+export const COMPOSER_MIN_HEIGHT = 124
 export const COMPOSER_MAX_HEIGHT = 400
-export const COMPOSER_DEFAULT_HEIGHT = 96
+export const COMPOSER_DEFAULT_HEIGHT = 150
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, Math.round(value)))

@@ -45,11 +45,13 @@ function summarize(content: string): string {
  */
 function resolveGuidance(projectId: string, options?: GenerationOptions): string {
   try {
-    const stylePresetId = projectRepo.getProject(projectId).stylePresetId
+    const project = projectRepo.getProject(projectId)
+    const stylePresetId = project.stylePresetId
     const stylePrompt = stylePresetId
       ? promptRepo.listStyles().find((s) => s.id === stylePresetId)?.prompt
       : undefined
-    const skillIds = options?.skillIds ?? []
+    // 未显式指定技巧时回退项目默认（Agent 可通过 skill.apply 批量应用）
+    const skillIds = options?.skillIds?.length ? options.skillIds : project.skillIds
     const skillPrompts = skillIds.length
       ? promptRepo
           .listSkills()

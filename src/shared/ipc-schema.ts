@@ -44,7 +44,9 @@ export const updateProjectSchema = z.object({
   cover: coverDataUrlSchema.optional(),
   targetWords: z.number().int().min(0).max(100_000_000).optional(),
   stylePresetId: projectStylePresetIdSchema.optional(),
-  status: projectStatusSchema.optional()
+  status: projectStatusSchema.optional(),
+  /** 项目默认写作技巧（生成请求未显式指定时使用） */
+  skillIds: z.array(z.string().uuid()).optional()
 })
 
 export type UpdateProjectInput = z.infer<typeof updateProjectSchema>

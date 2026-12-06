@@ -19,7 +19,7 @@ export interface AgentToolContext {
   signal?: AbortSignal
   /** 记录改动快照，供任务级撤销 */
   recordChange: (change: {
-    entity: 'chapter' | 'outline' | 'world' | 'character'
+    entity: 'chapter' | 'outline' | 'world' | 'character' | 'style' | 'skill'
     entityId: string
     before: string
     after: string
