@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { getDatabase } from './index'
 import type {
+  ArchivedConversation,
   Conversation,
   ConversationMessage,
   ConversationMessageRole,
@@ -18,6 +19,7 @@ interface ConversationRow {
   title: string
   created_at: string
   updated_at: string
+  archived_at: string | null
 }
 
 interface MessageRow {
@@ -39,7 +41,8 @@ function toConversation(row: ConversationRow): Conversation {
     projectId: row.project_id,
     title: row.title,
     createdAt: row.created_at,
-    updatedAt: row.updated_at
+    updatedAt: row.updated_at,
+    archivedAt: row.archived_at
   }
 }
 
@@ -68,12 +71,13 @@ export function createConversation(input: { projectId: string; title?: string })
     project_id: input.projectId,
     title: input.title || '新对话',
     created_at: now,
-    updated_at: now
+    updated_at: now,
+    archived_at: null
   }
   getDatabase()
     .prepare(
-      `INSERT INTO conversation (id, project_id, title, created_at, updated_at)
-       VALUES (@id, @project_id, @title, @created_at, @updated_at)`
+      `INSERT INTO conversation (id, project_id, title, created_at, updated_at, archived_at)
+       VALUES (@id, @project_id, @title, @created_at, @updated_at, @archived_at)`
     )
     .run(row)
   return toConversation(row)
@@ -87,12 +91,73 @@ export function getConversation(conversationId: string): Conversation {
   return toConversation(row)
 }
 
-/** 列出项目的会话（最近更新在前），供面板切换 */
+/** 列出项目的会话（最近更新在前，不含已归档），供面板切换 */
 export function listConversations(projectId: string): Conversation[] {
   const rows = getDatabase()
-    .prepare('SELECT * FROM conversation WHERE project_id = ? ORDER BY updated_at DESC')
+    .prepare(
+      `SELECT * FROM conversation
+       WHERE project_id = ? AND archived_at IS NULL
+       ORDER BY updated_at DESC`
+    )
     .all(projectId) as ConversationRow[]
   return rows.map(toConversation)
+}
+
+/** 列出所有项目的已归档会话（按归档时间倒序），供设置页存储管理展示 */
+export function listArchivedConversations(): ArchivedConversation[] {
+  const rows = getDatabase()
+    .prepare(
+      `SELECT c.*, p.name AS project_name
+       FROM conversation c
+       JOIN project p ON p.id = c.project_id
+       WHERE c.archived_at IS NOT NULL
+       ORDER BY c.archived_at DESC`
+    )
+    .all() as (ConversationRow & { project_name: string })[]
+  return rows.map((row) => ({ ...toConversation(row), projectName: row.project_name }))
+}
+
+/** 归档会话：归档后不再出现在历史列表，也不能继续打开查看 */
+export function archiveConversation(conversationId: string): void {
+  const now = new Date().toISOString()
+  const result = getDatabase()
+    .prepare('UPDATE conversation SET archived_at = ? WHERE id = ? AND archived_at IS NULL')
+    .run(now, conversationId)
+  if (result.changes === 0) throw new Error('会话不存在或已归档')
+}
+
+/**
+ * 彻底删除会话及其派生数据（消息、任务、步骤、改动快照）。
+ * 表间未建外键，需按依赖顺序手动清理。
+ */
+export function deleteConversation(conversationId: string): void {
+  const db = getDatabase()
+  const remove = db.transaction(() => {
+    db.prepare('DELETE FROM message WHERE conversation_id = ?').run(conversationId)
+    db.prepare(
+      `DELETE FROM agent_change
+       WHERE task_id IN (SELECT id FROM agent_task WHERE conversation_id = ?)`
+    ).run(conversationId)
+    db.prepare(
+      `DELETE FROM agent_step
+       WHERE task_id IN (SELECT id FROM agent_task WHERE conversation_id = ?)`
+    ).run(conversationId)
+    db.prepare('DELETE FROM agent_task WHERE conversation_id = ?').run(conversationId)
+    db.prepare('DELETE FROM conversation WHERE id = ?').run(conversationId)
+  })
+  remove()
+}
+
+/** 一键删除全部已归档会话，返回删除数量 */
+export function deleteArchivedConversations(): number {
+  const rows = getDatabase()
+    .prepare('SELECT id FROM conversation WHERE archived_at IS NOT NULL')
+    .all() as { id: string }[]
+  const remove = getDatabase().transaction(() => {
+    for (const row of rows) deleteConversation(row.id)
+  })
+  remove()
+  return rows.length
 }
 
 /** 追加一条消息，并同步刷新会话的 updated_at（列表按最近活跃排序） */

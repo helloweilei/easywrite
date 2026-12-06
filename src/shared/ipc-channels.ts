@@ -88,7 +88,15 @@ export const IPC_CHANNELS = {
     confirm: 'agent:confirm',
     conversations: 'agent:conversations',
     messages: 'agent:messages',
-    task: 'agent:task'
+    task: 'agent:task',
+    /** 归档会话：归档后从历史列表隐藏、不可继续查看 */
+    archiveConversation: 'agent:conversation:archive',
+    /** 已归档会话（跨项目，供设置页存储管理） */
+    archivedConversations: 'agent:conversations:archived',
+    /** 彻底删除单个会话及其消息/任务记录 */
+    removeConversation: 'agent:conversation:delete',
+    /** 一键删除全部已归档会话 */
+    clearArchivedConversations: 'agent:conversations:archived:clear'
   },
   window: {
     menuPopup: 'window:menuPopup',

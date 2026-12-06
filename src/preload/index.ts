@@ -15,6 +15,7 @@ import type {
   WorldSection,
   AgentStep,
   AgentTask,
+  ArchivedConversation,
   Conversation,
   ConversationMessage,
   IpcResult
@@ -179,7 +180,19 @@ const api = {
     messages: (conversationId: string) =>
       invoke<ConversationMessage[]>(IPC_CHANNELS.agent.messages, { conversationId }),
     task: (taskId: string) =>
-      invoke<{ task: AgentTask; steps: AgentStep[] }>(IPC_CHANNELS.agent.task, { taskId })
+      invoke<{ task: AgentTask; steps: AgentStep[] }>(IPC_CHANNELS.agent.task, { taskId }),
+    /** 归档会话：归档后从历史列表隐藏且不可继续查看 */
+    archiveConversation: (conversationId: string) =>
+      invoke<void>(IPC_CHANNELS.agent.archiveConversation, { conversationId }),
+    /** 所有项目的已归档会话（设置页存储管理） */
+    archivedConversations: () =>
+      invoke<ArchivedConversation[]>(IPC_CHANNELS.agent.archivedConversations, {}),
+    /** 彻底删除单个会话及其消息/任务记录 */
+    removeConversation: (conversationId: string) =>
+      invoke<void>(IPC_CHANNELS.agent.removeConversation, { conversationId }),
+    /** 一键删除所有已归档会话 */
+    clearArchivedConversations: () =>
+      invoke<number>(IPC_CHANNELS.agent.clearArchivedConversations, {})
   },
   window: {
     /** 顶栏「编辑」按钮弹出原生菜单（坐标为按钮位置，DIP） */

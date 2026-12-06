@@ -277,6 +277,13 @@ export interface Conversation {
   title: string
   createdAt: string
   updatedAt: string
+  /** 归档时间；非空表示已归档，不再出现在历史列表且不可继续查看 */
+  archivedAt: string | null
+}
+
+/** 归档会话列表项：额外带上所属作品名，便于在设置页跨项目展示 */
+export interface ArchivedConversation extends Conversation {
+  projectName: string
 }
 
 /** 会话消息的角色：user/assistant 为对话，tool 为一次工具调用的结果留痕 */
@@ -294,6 +301,10 @@ export interface ConversationToolResult {
   toolCallId: string
   /** 工具名（如 chapter.read），用于历史回看时标注来源 */
   tool?: string
+  /** 工具业务分类，历史回看时用来还原步骤卡片标签 */
+  category?: AgentToolCategory
+  /** 调用入参（JSON 字符串），历史回看时还原步骤卡片参数区 */
+  arguments?: string
   ok: boolean
   summary: string
 }

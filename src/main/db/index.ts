@@ -109,11 +109,12 @@ CREATE TABLE IF NOT EXISTS skill (
 
 -- 会话：Agent 对话的容器（阶段 3）
 CREATE TABLE IF NOT EXISTS conversation (
-  id         TEXT PRIMARY KEY,
-  project_id TEXT NOT NULL,
-  title      TEXT NOT NULL DEFAULT '新对话',
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  id          TEXT PRIMARY KEY,
+  project_id  TEXT NOT NULL,
+  title       TEXT NOT NULL DEFAULT '新对话',
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL,
+  archived_at TEXT                            -- 非空表示已归档，历史列表不再展示
 );
 CREATE INDEX IF NOT EXISTS idx_conversation_project
   ON conversation (project_id, updated_at DESC);
@@ -227,6 +228,10 @@ export function getDatabase(): Database.Database {
   ensureColumn(db, 'project', 'style_preset_id', "TEXT NOT NULL DEFAULT ''")
   // 项目默认写作技巧（JSON 数组）：Agent 可批量应用，生成时作为未显式指定技巧的回退
   ensureColumn(db, 'project', 'skill_ids', "TEXT NOT NULL DEFAULT '[]'")
+  // 会话归档：归档后从历史列表隐藏，可在设置 → 存储管理中查看与彻底删除。
+  // 索引必须放在补列之后创建，否则旧库（无 archived_at 列）会在执行 SCHEMA 时报错
+  ensureColumn(db, 'conversation', 'archived_at', 'TEXT')
+  db.exec('CREATE INDEX IF NOT EXISTS idx_conversation_archived ON conversation (archived_at DESC)')
   migrateChapterWordCount(db)
   return db
 }

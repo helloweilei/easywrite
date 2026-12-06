@@ -1,6 +1,8 @@
 import { IPC_CHANNELS } from '@shared/ipc-channels'
 import {
+  agentArchivedListSchema,
   agentConfirmSchema,
+  agentConversationSchema,
   agentConversationsSchema,
   agentMessagesSchema,
   agentSendSchema,
@@ -36,4 +38,17 @@ export function registerAgentHandlers(): void {
     task: agentRepo.getTask(taskId),
     steps: agentRepo.listSteps(taskId)
   }))
+  // 归档后会话退出历史列表；彻底删除会连同消息、任务、步骤一起清理
+  handle(IPC_CHANNELS.agent.archiveConversation, agentConversationSchema, ({ conversationId }) =>
+    conversationRepo.archiveConversation(conversationId)
+  )
+  handle(IPC_CHANNELS.agent.archivedConversations, agentArchivedListSchema, () =>
+    conversationRepo.listArchivedConversations()
+  )
+  handle(IPC_CHANNELS.agent.removeConversation, agentConversationSchema, ({ conversationId }) =>
+    conversationRepo.deleteConversation(conversationId)
+  )
+  handle(IPC_CHANNELS.agent.clearArchivedConversations, agentArchivedListSchema, () =>
+    conversationRepo.deleteArchivedConversations()
+  )
 }

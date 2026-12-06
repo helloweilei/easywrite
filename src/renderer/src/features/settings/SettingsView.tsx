@@ -1,17 +1,19 @@
 import { useState } from 'react'
-import { Palette, Plug, Wrench, type LucideIcon } from 'lucide-react'
+import { HardDrive, Palette, Plug, Wrench, type LucideIcon } from 'lucide-react'
 import { PageShell } from '@renderer/components/ui/page-shell'
 import { cn } from '@renderer/lib/utils'
 import { ModelPanel } from './ModelPanel'
 import { PromptBlockPanel } from './PromptBlockPanel'
+import { StoragePanel } from './StoragePanel'
 
-type SettingsTab = 'model' | 'skill' | 'style'
+type SettingsTab = 'model' | 'skill' | 'style' | 'storage'
 
-/** 设置项分栏：模型配置与提示词素材（写作技巧 / 文风预设）平级 */
+/** 设置项分栏：模型配置、提示词素材与存储管理平级 */
 const TABS: { key: SettingsTab; label: string; icon: LucideIcon }[] = [
   { key: 'model', label: '模型与 API', icon: Plug },
   { key: 'skill', label: '写作技巧', icon: Wrench },
-  { key: 'style', label: '文风预设', icon: Palette }
+  { key: 'style', label: '文风预设', icon: Palette },
+  { key: 'storage', label: '存储管理', icon: HardDrive }
 ]
 
 /**
@@ -24,7 +26,7 @@ export function SettingsView() {
   return (
     <PageShell
       title="设置"
-      description="管理模型与 API、写作技巧与文风预设。"
+      description="管理模型与 API、写作技巧、文风预设与本地存储。"
       contentClassName="max-w-5xl"
     >
       <div className="flex gap-8">
@@ -55,6 +57,7 @@ export function SettingsView() {
           {tab === 'model' && <ModelPanel />}
           {tab === 'skill' && <PromptBlockPanel kind="skill" />}
           {tab === 'style' && <PromptBlockPanel kind="style" />}
+          {tab === 'storage' && <StoragePanel />}
         </div>
       </div>
     </PageShell>

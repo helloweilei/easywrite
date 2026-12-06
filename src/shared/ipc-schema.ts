@@ -373,6 +373,18 @@ export const agentMessagesSchema = z.object({
 
 export type AgentMessagesInput = z.infer<typeof agentMessagesSchema>
 
+/** 会话级操作（归档 / 彻底删除） */
+export const agentConversationSchema = z.object({
+  conversationId: z.string().uuid()
+})
+
+export type AgentConversationInput = z.infer<typeof agentConversationSchema>
+
+/** 已归档会话列表 / 一键清理：无入参，保留统一 schema 以便校验 */
+export const agentArchivedListSchema = z.object({})
+
+export type AgentArchivedListInput = z.infer<typeof agentArchivedListSchema>
+
 export const agentTaskSchema = z.object({
   taskId: agentTaskIdSchema
 })

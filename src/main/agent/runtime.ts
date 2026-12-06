@@ -389,8 +389,17 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
           conversationId: conversation.id,
           role: 'tool',
           content: resultText,
+          // 记下工具名、分类与入参，历史回看时才能还原成与实时一致的步骤卡片
           toolResults: [
-            { toolCallId: call.id, tool: call.name, ok: status === 'success', summary: resultText }
+            {
+              toolCallId: call.id,
+              tool: call.name,
+              category: tool?.category ?? 'read',
+              // 会话消息里存 JSON 字符串，历史回看时再解析成对象
+              arguments: JSON.stringify(call.arguments),
+              ok: status === 'success',
+              summary: resultText
+            }
           ]
         })
       }
