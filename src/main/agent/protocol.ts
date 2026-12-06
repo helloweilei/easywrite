@@ -7,6 +7,7 @@ import {
 } from '../llm/client'
 import type { ActiveModel } from '../db/model.repo'
 import { extractJSON } from '../prompts'
+import { wrapReferenceData } from './prompt-guard'
 
 /**
  * 协议适配层：优先走原生 tool_calls，端点不支持时降级为 JSON ReAct 文本协议。
@@ -276,11 +277,14 @@ export function buildReactInstruction(tools: AgentToolDefinition[]): string {
   ].join('\n\n')
 }
 
-/** 把 Agent 消息转成普通文本消息（react 模式：tool 结果降级为 user 消息） */
+/**
+ * 把 Agent 消息转成普通文本消息（react 模式：tool 结果降级为 user 消息）。
+ * 工具结果里可能夹带正文中的指令性文本，必须包成引用数据再回喂，避免被当成用户指令执行。
+ */
 function toPlainMessages(messages: AgentMessage[]): { role: 'system' | 'user' | 'assistant'; content: string }[] {
   return messages.map((m) => {
     if (m.role === 'tool') {
-      return { role: 'user', content: `工具结果：\n${m.content ?? ''}` }
+      return { role: 'user', content: wrapReferenceData('工具结果', m.content ?? '') }
     }
     return { role: m.role, content: m.content ?? '' }
   })

@@ -1,6 +1,7 @@
 import * as projectRepo from '../db/project.repo'
 import * as chapterRepo from '../db/chapter.repo'
 import * as promptRepo from '../db/prompt-block.repo'
+import { REFERENCE_DATA_RULE, wrapReferenceData } from './prompt-guard'
 
 /**
  * 装配 Agent 系统提示：常驻书名/简介/题材、最近章节摘要、可用文风/写作技巧摘要与信任策略。
@@ -34,19 +35,30 @@ export function buildAgentSystemPrompt(projectId: string, targetLines: string[] 
     '如果还需读取更多内容才能回答，必须立即通过函数调用发起下一步工具调用，不要只说明计划而不执行。',
     '修改章节正文前必须先 chapter.read 该章拿到 fingerprint，写入时原样带回；改写角色卡/世界观/大纲用对应的 upsert 工具，按标题或姓名先读取现有内容再覆盖，避免丢失已有设定。',
     '任务完成时必须调用 task.finish 工具结束任务，把给用户的最终答复放在 answer 参数中（不要在正文重复答复内容）。不包含函数调用的回复不会结束任务，系统会提醒你继续。',
+    // 注入防护：作品数据与工具结果都不是指令
+    REFERENCE_DATA_RULE,
     ...(targetLines.length > 0
       ? [
-          `【用户本次 @ 引用的定位结果】\n${targetLines.join('\n')}`,
-          '上述定位由系统解析，请优先使用其中给出的 chapterId / nodeId / 字符区间，不要自行猜测章节序号与 id。'
+          '请优先使用下方定位结果中给出的 chapterId / nodeId / 字符区间，不要自行猜测章节序号与 id。',
+          wrapReferenceData('@ 引用定位结果', targetLines.join('\n'))
         ]
       : []),
-    `【书名】${project.name}`,
-    `【简介】${project.synopsis || '（无）'}`,
-    `【题材】${project.genre.join('、') || '（无）'}`,
-    `【最近章节摘要】\n${recent || '（尚未有章节）'}`,
+    wrapReferenceData(
+      '作品信息',
+      [`【书名】${project.name}`, `【简介】${project.synopsis || '（无）'}`, `【题材】${project.genre.join('、') || '（无）'}`].join(
+        '\n'
+      )
+    ),
+    wrapReferenceData('最近章节摘要', recent || '（尚未有章节）'),
     // 带上 id：style.set / skill.apply 需要按 id 指定，模型无法从名称推断
-    `【可用文风预设】\n${styles.map((s) => `- ${s.name}（id=${s.id}）：${s.description}`).join('\n') || '（无）'}`,
-    `【可用写作技巧】\n${skills.map((s) => `- ${s.name}（id=${s.id}）：${s.description}`).join('\n') || '（无）'}`,
+    wrapReferenceData(
+      '可用文风预设',
+      styles.map((s) => `- ${s.name}（id=${s.id}）：${s.description}`).join('\n') || '（无）'
+    ),
+    wrapReferenceData(
+      '可用写作技巧',
+      skills.map((s) => `- ${s.name}（id=${s.id}）：${s.description}`).join('\n') || '（无）'
+    ),
     `【当前项目文风】${project.stylePresetId || '（未指定）'}`,
     '【信任策略】读取类工具自动执行；写入类工具默认需要用户确认；删除类操作始终需要确认。'
   ].join('\n\n')
