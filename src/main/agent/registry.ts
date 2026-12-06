@@ -1,5 +1,10 @@
 import { z } from 'zod'
-import type { AgentChangePreview, AgentToolCategory, AgentToolRisk } from '@shared/types'
+import type {
+  AgentChangePreview,
+  AgentToolCategory,
+  AgentToolRisk,
+  ConversationScope
+} from '@shared/types'
 import type { AgentToolDefinition } from '../llm/client'
 
 /**
@@ -33,6 +38,11 @@ export interface AgentTool<Input> {
   risk: AgentToolRisk
   /** 业务分类（读/写/配置/删除），供步骤卡片打标签展示 */
   category: AgentToolCategory
+  /**
+   * 可用的会话域：缺省仅项目域。
+   * 全局向导不读写任何作品数据，因此业务工具一律不注册到 global 域。
+   */
+  availableIn?: readonly ConversationScope[]
   /** 写操作返回确认卡所需的前后对比；读操作不实现 */
   preview?: (input: Input, ctx: AgentToolContext) => Promise<AgentChangePreview>
   run: (input: Input, ctx: AgentToolContext) => Promise<unknown>
@@ -45,8 +55,16 @@ export function registerTool<Input>(tool: AgentTool<Input>): void {
   registry.set(tool.name, tool as AgentTool<unknown>)
 }
 
-export function getTool(name: string): AgentTool<unknown> | undefined {
-  return registry.get(name)
+/** 工具是否可用于指定会话域（缺省视为仅项目域） */
+export function isToolAvailable(tool: AgentTool<unknown>, scope: ConversationScope): boolean {
+  return (tool.availableIn ?? ['project']).includes(scope)
+}
+
+/** 按名字取工具；给出 scope 时，不在该域可用的工具视同不存在 */
+export function getTool(name: string, scope?: ConversationScope): AgentTool<unknown> | undefined {
+  const tool = registry.get(name)
+  if (!tool) return undefined
+  return scope && !isToolAvailable(tool, scope) ? undefined : tool
 }
 
 export function listTools(): AgentTool<unknown>[] {
@@ -132,14 +150,16 @@ function unwrapField(field: z.ZodTypeAny): { inner: z.ZodTypeAny; optional: bool
   }
 }
 
-/** 生成发给模型的工具定义列表（原生 tool_calls 协议用） */
-export function buildToolDefinitions(): AgentToolDefinition[] {
-  return listTools().map((tool) => ({
-    type: 'function',
-    function: {
-      name: tool.name,
-      description: tool.description,
-      parameters: zodToJsonSchema(tool.inputSchema)
-    }
-  }))
+/** 生成发给模型的工具定义列表（原生 tool_calls 协议用），按会话域过滤 */
+export function buildToolDefinitions(scope: ConversationScope = 'project'): AgentToolDefinition[] {
+  return listTools()
+    .filter((tool) => isToolAvailable(tool, scope))
+    .map((tool) => ({
+      type: 'function',
+      function: {
+        name: tool.name,
+        description: tool.description,
+        parameters: zodToJsonSchema(tool.inputSchema)
+      }
+    }))
 }

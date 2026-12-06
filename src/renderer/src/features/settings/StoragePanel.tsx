@@ -102,8 +102,16 @@ export function StoragePanel() {
                 <MessageSquare size={14} className="shrink-0 text-muted-foreground" />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm">{item.title}</p>
-                  <p className="truncate text-xs text-muted-foreground">
-                    {item.projectName} · 归档于 {formatTime(item.archivedAt ?? item.updatedAt)}
+                  <p className="flex items-center gap-1 truncate text-xs text-muted-foreground">
+                    {/* 来源标注：全局会话不属于任何作品，单独标出来以免误删 */}
+                    {item.scope === 'global' && (
+                      <span className="shrink-0 rounded bg-accent px-1 text-[10px] text-accent-foreground">
+                        全局
+                      </span>
+                    )}
+                    <span className="truncate">
+                      {item.projectName} · 归档于 {formatTime(item.archivedAt ?? item.updatedAt)}
+                    </span>
                   </p>
                 </div>
                 <Button

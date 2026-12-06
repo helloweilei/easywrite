@@ -23,6 +23,20 @@ const genreListSchema = z.array(z.string().trim().min(1).max(20)).max(10)
 /** 项目文风：空串表示未指定（默认作家口吻），否则为文风预设 id */
 const projectStylePresetIdSchema = z.union([z.literal(''), z.string().uuid()])
 
+/**
+ * 方案卡种子：创作向导「用此方案新建作品」时随项目一并落库。
+ * 角色的角色定位/动机等没有独立列，由调用方拼成人设文本放进 profile。
+ */
+const characterSeedSchema = z.object({
+  name: z.string().trim().min(1, '角色名不能为空').max(50),
+  profile: z.string().max(4000).default('')
+})
+
+const worldSeedSchema = z.object({
+  title: z.string().trim().min(1, '世界观标题不能为空').max(50),
+  content: z.string().max(4000).default('')
+})
+
 export const createProjectSchema = z.object({
   name: z.string().trim().min(1, '书名不能为空').max(100),
   synopsis: z.string().max(2000).optional(),
@@ -31,7 +45,11 @@ export const createProjectSchema = z.object({
   targetWords: z.number().int().min(0).max(100_000_000).optional(),
   stylePresetId: projectStylePresetIdSchema.optional(),
   status: projectStatusSchema.optional(),
-  startingPoint: startingPointSchema.optional()
+  startingPoint: startingPointSchema.optional(),
+  /** 角色种子：创建成功后写入角色卡 */
+  characterSeeds: z.array(characterSeedSchema).max(10).optional(),
+  /** 世界观种子：创建成功后写入世界观分节 */
+  worldSeeds: z.array(worldSeedSchema).max(12).optional()
 })
 
 export type CreateProjectInput = z.infer<typeof createProjectSchema>
@@ -336,12 +354,30 @@ export const agentTargetSchema = z.object({
   fingerprint: z.string().min(8).max(64).optional()
 })
 
-export const agentSendSchema = z.object({
-  projectId: projectIdSchema,
-  conversationId: z.string().uuid().optional(),
-  goal: z.string().trim().min(1, '请先输入你的需求').max(4000),
-  targets: z.array(agentTargetSchema).optional()
-})
+/** 会话域：项目（针对某部作品）/ 全局（无作品时的创作向导） */
+export const conversationScopeSchema = z.enum(['project', 'global'])
+
+/**
+ * Agent 任务下发：全局模式下没有 projectId（向导不读写任何作品），
+ * 因此 projectId 改为可选，由 scope 决定是否必填。
+ */
+export const agentSendSchema = z
+  .object({
+    scope: conversationScopeSchema.default('project'),
+    projectId: projectIdSchema.optional(),
+    conversationId: z.string().uuid().optional(),
+    goal: z.string().trim().min(1, '请先输入你的需求').max(4000),
+    targets: z.array(agentTargetSchema).optional()
+  })
+  .superRefine((value, ctx) => {
+    if (value.scope === 'project' && !value.projectId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['projectId'],
+        message: '项目会话缺少 projectId'
+      })
+    }
+  })
 
 export type AgentSendInput = z.infer<typeof agentSendSchema>
 
@@ -361,9 +397,21 @@ export const agentConfirmSchema = z.object({
 
 export type AgentConfirmInput = z.infer<typeof agentConfirmSchema>
 
-export const agentConversationsSchema = z.object({
-  projectId: projectIdSchema
-})
+/** 会话列表：按域查询，全局域不带 projectId */
+export const agentConversationsSchema = z
+  .object({
+    scope: conversationScopeSchema.default('project'),
+    projectId: projectIdSchema.optional()
+  })
+  .superRefine((value, ctx) => {
+    if (value.scope === 'project' && !value.projectId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['projectId'],
+        message: '项目会话列表缺少 projectId'
+      })
+    }
+  })
 
 export type AgentConversationsInput = z.infer<typeof agentConversationsSchema>
 
@@ -379,6 +427,14 @@ export const agentConversationSchema = z.object({
 })
 
 export type AgentConversationInput = z.infer<typeof agentConversationSchema>
+
+/** 重命名会话：标题长度与自动生成的标题上限保持一致 */
+export const agentRenameConversationSchema = z.object({
+  conversationId: z.string().uuid(),
+  title: z.string().trim().min(1, '标题不能为空').max(50)
+})
+
+export type AgentRenameConversationInput = z.infer<typeof agentRenameConversationSchema>
 
 /** 已归档会话列表 / 一键清理：无入参，保留统一 schema 以便校验 */
 export const agentArchivedListSchema = z.object({})

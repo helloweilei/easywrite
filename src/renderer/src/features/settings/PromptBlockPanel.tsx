@@ -56,7 +56,14 @@ function BlockCard({ block, onEdit, onRemove }: BlockCardProps) {
       {block.description && (
         <p className="mt-1 text-xs text-muted-foreground">{block.description}</p>
       )}
-      <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-muted-foreground">
+      {/*
+        技巧正文默认折叠为 4 行（超出显示省略号），完整内容通过 title 在悬停时展示，
+        不用浮层/展开：浮层会被设置页的滚动容器裁掉，展开会让列表高度跳动。
+      */}
+      <p
+        title={block.prompt}
+        className="mt-2 line-clamp-4 cursor-default whitespace-pre-wrap text-sm leading-6 text-muted-foreground"
+      >
         {block.prompt}
       </p>
     </div>

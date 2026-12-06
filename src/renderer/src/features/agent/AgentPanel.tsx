@@ -1,21 +1,24 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import {
   Archive,
   Bot,
   Check,
   ChevronDown,
+  Compass,
   Copy,
   History,
   Loader2,
   MessageSquare,
   MessageSquarePlus,
   Pencil,
+  Settings,
   Wrench,
   X
 } from 'lucide-react'
 import { ResizeHandle } from '@renderer/components/layout/ResizeHandle'
 import { Button } from '@renderer/components/ui/button'
 import { ConfirmDialog } from '@renderer/components/ui/confirm-dialog'
+import { ContextMenu, type ContextMenuItem } from '@renderer/components/ui/context-menu'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -24,13 +27,16 @@ import {
 } from '@renderer/components/ui/dropdown-menu'
 import { COMPOSER_MIN_HEIGHT, useLayoutStore } from '@renderer/store/layout'
 import { useAppStore } from '@renderer/store/app'
+import { useProjectFormStore, type ProjectPrefill } from '@renderer/store/project-form'
 import { cn } from '@renderer/lib/utils'
 import { IPC_EVENTS } from '@shared/ipc-channels'
 import type { Conversation } from '@shared/types'
 import { useAgentTabs, type AgentTab, type SessionItem } from './hooks/use-agent-tabs'
 import { AgentComposer } from './AgentComposer'
+import { GuideCard } from './GuideCard'
 import { MarkdownContent } from './MarkdownContent'
 import { ConfirmDiffCard } from './ConfirmDiffCard'
+import { ProposalCard } from './ProposalCard'
 import { ToolCallCard } from './ToolCallCard'
 import {
   loadAgentReferenceGroups,
@@ -42,6 +48,10 @@ import {
 function EmptyHint({ children }: { children: string }) {
   return <p className="px-2 text-center text-sm text-muted-foreground">{children}</p>
 }
+
+/** 方案卡「换一批」的预置指令：沿用会话上下文，不必重走问卷（B6） */
+const PROPOSAL_REFRESH_PROMPT =
+  '刚才那版方案再换一批：书名给 3 个新候选，简介与开篇钩子也各换一版。'
 
 /**
  * 运行状态提示：工具执行中显示工具名，等待模型响应时显示「正在思考…」，
@@ -201,14 +211,27 @@ function rawPayloadTitle(content: string): string {
   return /^\s*([A-Za-z][\w.]*)\s*[:：]\s*[{\[]/.exec(content)?.[1] ?? '工具数据'
 }
 
-/** 单条时间线条目：用户/助手消息、工具调用卡片或历史工具留痕 */
+/** 单条时间线条目：用户/助手消息、工具调用卡片、历史工具留痕或方案卡 */
 function SessionItemView({
   item,
-  onEdit
+  onEdit,
+  onCreateProject,
+  onRefreshProposal
 }: {
   item: SessionItem
   onEdit: (content: string) => void
+  onCreateProject: (prefill: ProjectPrefill) => void
+  onRefreshProposal: () => void
 }) {
+  if (item.kind === 'proposal') {
+    return (
+      <ProposalCard
+        card={item.card}
+        onCreate={onCreateProject}
+        onRefresh={onRefreshProposal}
+      />
+    )
+  }
   if (item.kind === 'step') return <ToolCallCard step={item.step} />
   if (item.kind === 'tool') return <ToolTrace item={item} />
   if (item.role === 'user') return <UserMessage content={item.content} onEdit={onEdit} />
@@ -232,22 +255,62 @@ function SessionItemView({
   )
 }
 
-/** 会话 tab：激活项用主色下划线标识，运行中显示呼吸点，悬停露出关闭按钮 */
+/**
+ * 会话 tab：激活项用主色下划线标识，运行中显示呼吸点，悬停露出关闭按钮。
+ * 重命名时就地切换成输入框，回车/失焦提交，Esc 取消（不改变标题）。
+ */
 function ConversationTab({
   tab,
   active,
   running,
+  renaming,
   onActivate,
-  onClose
+  onClose,
+  onContextMenu,
+  onRename,
+  onRenameCancel
 }: {
   tab: AgentTab
   active: boolean
   running: boolean
+  renaming: boolean
   onActivate: () => void
   onClose: () => void
+  onContextMenu: (event: MouseEvent<HTMLDivElement>) => void
+  onRename: (title: string) => void
+  onRenameCancel: () => void
 }) {
+  const inputRef = useRef<HTMLInputElement>(null)
+  const [draftTitle, setDraftTitle] = useState(tab.title)
+  // 提交/取消只需生效一次：Enter 或 Esc 之后组件卸载可能再触发 blur
+  const finishedRef = useRef(false)
+
+  useEffect(() => {
+    if (!renaming) return
+    finishedRef.current = false
+    setDraftTitle(tab.title)
+    // 全选旧标题，用户可直接输入新名字覆盖
+    requestAnimationFrame(() => {
+      inputRef.current?.focus()
+      inputRef.current?.select()
+    })
+  }, [renaming, tab.title])
+
+  const commit = (): void => {
+    if (finishedRef.current) return
+    finishedRef.current = true
+    onRename(draftTitle)
+  }
+
+  const cancel = (): void => {
+    if (finishedRef.current) return
+    finishedRef.current = true
+    onRenameCancel()
+  }
+
   return (
     <div
+      onContextMenu={onContextMenu}
       className={cn(
         'group flex max-w-[11rem] min-w-0 shrink-0 items-center gap-1 border-b-2 px-2.5 py-1.5 transition-colors',
         active
@@ -255,14 +318,35 @@ function ConversationTab({
           : 'border-transparent text-muted-foreground hover:bg-accent/40'
       )}
     >
-      <button
-        type="button"
-        title={tab.title}
-        onClick={onActivate}
-        className="min-w-0 flex-1 truncate text-left text-xs"
-      >
-        {tab.title}
-      </button>
+      {renaming ? (
+        <input
+          ref={inputRef}
+          value={draftTitle}
+          maxLength={24}
+          onChange={(event) => setDraftTitle(event.target.value)}
+          onBlur={commit}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              commit()
+            }
+            if (event.key === 'Escape') {
+              event.preventDefault()
+              cancel()
+            }
+          }}
+          className="min-w-0 flex-1 rounded bg-background px-1 py-0.5 text-xs text-foreground outline-none ring-1 ring-ring"
+        />
+      ) : (
+        <button
+          type="button"
+          title={tab.title}
+          onClick={onActivate}
+          className="min-w-0 flex-1 truncate text-left text-xs"
+        >
+          {tab.title}
+        </button>
+      )}
       {running && <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-primary" />}
       <Button
         variant="ghost"
@@ -300,6 +384,72 @@ function isTabRunning(tab: AgentTab): boolean {
   )
 }
 
+/**
+ * 历史会话分组：有作品时「本项目 / 全局」分段展示，无作品时只展示全局。
+ * suppressRef 用于抑制「点归档按钮时顺带打开会话」的菜单项选中行为。
+ */
+function HistorySection({
+  label,
+  conversations,
+  suppressRef,
+  onOpen,
+  onArchive
+}: {
+  label: string
+  conversations: Conversation[]
+  suppressRef: { current: boolean }
+  onOpen: (conversation: Conversation) => void
+  onArchive: (conversation: Conversation) => void
+}) {
+  if (conversations.length === 0) return null
+  return (
+    <>
+      <p className="px-2 pb-0.5 pt-1.5 text-[11px] font-medium text-muted-foreground">{label}</p>
+      {conversations.map((conversation) => (
+        <DropdownMenuItem
+          key={conversation.id}
+          className="gap-2"
+          onSelect={() => {
+            if (suppressRef.current) {
+              suppressRef.current = false
+              return
+            }
+            onOpen(conversation)
+          }}
+        >
+          <MessageSquare size={13} className="shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate">{conversation.title}</span>
+          {conversation.scope === 'global' && (
+            <span className="shrink-0 rounded bg-accent px-1 text-[10px] text-accent-foreground">
+              全局
+            </span>
+          )}
+          <span className="shrink-0 text-[11px] text-muted-foreground">
+            {formatConversationTime(conversation.updatedAt)}
+          </span>
+          <Button
+            variant="ghost"
+            size="icon"
+            title="归档会话"
+            // 阻止触发菜单项的「打开会话」，只执行归档
+            onPointerDown={(event) => {
+              event.preventDefault()
+              suppressRef.current = true
+            }}
+            onClick={(event) => {
+              event.stopPropagation()
+              onArchive(conversation)
+            }}
+            className="h-5 w-5 shrink-0 rounded text-muted-foreground"
+          >
+            <Archive size={12} />
+          </Button>
+        </DropdownMenuItem>
+      ))}
+    </>
+  )
+}
+
 /** 右侧可折叠的 Agent 面板：多会话 tab + 消息流 + 工具步骤 + 可调高度输入区 */
 export function AgentPanel() {
   const chatWidth = useLayoutStore((s) => s.chatWidth)
@@ -308,29 +458,38 @@ export function AgentPanel() {
   const composerHeight = useLayoutStore((s) => s.composerHeight)
   const setComposerHeight = useLayoutStore((s) => s.setComposerHeight)
   const projectId = useAppStore((s) => s.projectId)
+  const setView = useAppStore((s) => s.setView)
+  // 向导的「直接新建作品 / 用此方案新建」复用首页的新建作品弹窗
+  const openCreateProject = useProjectFormStore((s) => s.openCreate)
   const {
     tabs,
     activeKey,
     activeTab,
+    domain,
     history,
     sending,
+    hasModel,
     isRunning,
     setActiveKey,
     openConversation,
+    renameTab,
     archiveConversation,
     closeTab,
     startNewConversation,
     refreshHistory,
     setDraft,
     send,
+    retry,
     stop,
     decide
   } = useAgentTabs()
+  // 当前是否处于「无作品」的向导域：决定徽标、输入占位与 @ 引用是否可用
+  const isGlobal = domain === 'global'
 
-  // @ 引用候选：按类型分组（章节/卷），章节增删或大纲变化后刷新，保证候选与数据一致
+  // @ 引用候选：仅项目域需要（全局向导没有可引用的作品数据），章节/大纲变化后刷新
   const [referenceGroups, setReferenceGroups] = useState<AgentReferenceGroup[]>([])
   useEffect(() => {
-    if (!projectId) {
+    if (isGlobal || !projectId) {
       setReferenceGroups([])
       return
     }
@@ -347,22 +506,76 @@ export function AgentPanel() {
       offChapter()
       offOutline()
     }
-  }, [projectId])
+  }, [isGlobal, projectId])
+
+  /** 方案卡点「用此方案新建作品」：预填表单，创建成功后自动进入作品 */
+  const createFromProposal = (prefill: ProjectPrefill): void => {
+    openCreateProject({ prefill, autoOpen: true })
+  }
 
   // 手柄位于面板左缘，面板宽度 = 视口右缘 - 鼠标 X
   const handleDrag = (clientX: number): void => setChatWidth(window.innerWidth - clientX)
 
-  // 待归档会话：二次确认后再真正归档，避免误点隐藏会话
-  const [archiveTarget, setArchiveTarget] = useState<Conversation | null>(null)
+  // 待归档会话：二次确认后再真正归档，避免误点隐藏会话。
+  // 只保留 id 与标题，会话 tab 右键菜单没有完整的 Conversation 对象
+  const [archiveTarget, setArchiveTarget] = useState<{ id: string; title: string } | null>(null)
   const [historyOpen, setHistoryOpen] = useState(false)
   // 点击归档按钮时抑制菜单项的「打开会话」选中行为
   const suppressHistorySelectRef = useRef(false)
+
+  // 会话 tab 的右键菜单状态：记录菜单位置与目标 tab；renamingKey 指向正在就地编辑标题的 tab
+  const [tabMenu, setTabMenu] = useState<{ x: number; y: number; tabKey: string } | null>(null)
+  const [renamingKey, setRenamingKey] = useState<string | null>(null)
+
+  const submitRename = (tabKey: string, title: string): void => {
+    setRenamingKey(null)
+    const trimmed = title.trim()
+    if (!trimmed) return
+    void renameTab(tabKey, trimmed)
+  }
+
+  /** tab 右键菜单项：重命名 / 新建会话 / 关闭会话，已落库的会话可归档 */
+  const tabMenuItems: ContextMenuItem[] = (() => {
+    if (!tabMenu) return []
+    const tab = tabs.find((item) => item.key === tabMenu.tabKey)
+    if (!tab) return []
+    const items: ContextMenuItem[] = [
+      {
+        id: 'rename',
+        label: '重命名',
+        icon: <Pencil size={13} />,
+        onSelect: () => setRenamingKey(tab.key)
+      },
+      {
+        id: 'new',
+        label: '新建会话',
+        icon: <MessageSquarePlus size={13} />,
+        onSelect: startNewConversation
+      },
+      {
+        id: 'close',
+        label: '关闭会话',
+        icon: <X size={13} />,
+        onSelect: () => closeTab(tab.key)
+      }
+    ]
+    if (tab.conversationId) {
+      items.push({
+        id: 'archive',
+        label: '归档会话',
+        icon: <Archive size={13} />,
+        onSelect: () => setArchiveTarget({ id: tab.conversationId as string, title: tab.title })
+      })
+    }
+    return items
+  })()
 
   // 重新编辑：把历史消息回填到当前会话输入框并聚焦
   const inputRef = useRef<HTMLDivElement>(null)
   const editMessage = (content: string): void => {
     setDraft(content)
-    inputRef.current?.focus()
+    // 草稿写回后输入区会重建 DOM，聚焦放到下一帧，避免刚设好的标签立即失焦
+    requestAnimationFrame(() => inputRef.current?.focus())
   }
 
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -381,6 +594,13 @@ export function AgentPanel() {
       <div className="flex h-12 items-center gap-2 border-b border-border px-3">
         <Bot size={16} />
         <span className="text-sm font-medium">创作助手</span>
+        {/* 顶部模式标识：全局域明确告诉用户「当前不针对任何作品」 */}
+        {isGlobal && (
+          <span className="inline-flex items-center gap-1 rounded-full bg-accent px-1.5 py-0.5 text-[11px] text-accent-foreground">
+            <Compass size={11} />
+            创作向导
+          </span>
+        )}
         <div className="ml-auto flex items-center gap-0.5">
           <DropdownMenu
             open={historyOpen}
@@ -398,64 +618,49 @@ export function AgentPanel() {
                 variant="ghost"
                 size="icon"
                 title="历史会话"
-                disabled={!projectId}
                 className="h-7 w-7 text-muted-foreground"
               >
                 <History size={15} />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="max-h-80 w-64 overflow-y-auto">
-              <p className="px-2 py-1 text-xs text-muted-foreground">历史会话</p>
-              {history.length === 0 && (
+              {history.project.length === 0 && history.global.length === 0 && (
                 <p className="px-2 py-1.5 text-xs text-muted-foreground">暂无历史会话</p>
               )}
-              {history.map((conversation: Conversation) => (
-                <DropdownMenuItem
-                  key={conversation.id}
-                  className="gap-2"
-                  onSelect={() => {
-                    // 归档按钮的点击不应同时触发「打开会话」
-                    if (suppressHistorySelectRef.current) {
-                      suppressHistorySelectRef.current = false
-                      return
-                    }
-                    setHistoryOpen(false)
-                    void openConversation(conversation)
-                  }}
-                >
-                  <MessageSquare size={13} className="shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 flex-1 truncate">{conversation.title}</span>
-                  <span className="shrink-0 text-[11px] text-muted-foreground">
-                    {formatConversationTime(conversation.updatedAt)}
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    title="归档会话"
-                    // 阻止触发菜单项的「打开会话」，只执行归档
-                    onPointerDown={(event) => {
-                      event.preventDefault()
-                      suppressHistorySelectRef.current = true
-                    }}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      // 只记录目标，由二次确认弹窗真正执行归档
-                      setHistoryOpen(false)
-                      setArchiveTarget(conversation)
-                    }}
-                    className="h-5 w-5 shrink-0 rounded text-muted-foreground"
-                  >
-                    <Archive size={12} />
-                  </Button>
-                </DropdownMenuItem>
-              ))}
+              {/* 有作品时两段分开：本项目会话 / 全局向导会话（E2） */}
+              <HistorySection
+                label="本项目"
+                conversations={history.project}
+                suppressRef={suppressHistorySelectRef}
+                onOpen={(conversation) => {
+                  setHistoryOpen(false)
+                  void openConversation(conversation)
+                }}
+                onArchive={(conversation) => {
+                  // 只记录目标，由二次确认弹窗真正执行归档
+                  setHistoryOpen(false)
+                  setArchiveTarget(conversation)
+                }}
+              />
+              <HistorySection
+                label={projectId ? '全局' : '全局会话'}
+                conversations={history.global}
+                suppressRef={suppressHistorySelectRef}
+                onOpen={(conversation) => {
+                  setHistoryOpen(false)
+                  void openConversation(conversation)
+                }}
+                onArchive={(conversation) => {
+                  setHistoryOpen(false)
+                  setArchiveTarget(conversation)
+                }}
+              />
             </DropdownMenuContent>
           </DropdownMenu>
           <Button
             variant="ghost"
             size="icon"
             title="新建会话"
-            disabled={!projectId}
             onClick={startNewConversation}
             className="h-7 w-7 text-muted-foreground"
           >
@@ -472,37 +677,79 @@ export function AgentPanel() {
             tab={tab}
             active={tab.key === activeKey}
             running={isTabRunning(tab)}
+            renaming={renamingKey === tab.key}
             onActivate={() => setActiveKey(tab.key)}
             onClose={() => closeTab(tab.key)}
+            onContextMenu={(event) => {
+              event.preventDefault()
+              setTabMenu({ x: event.clientX, y: event.clientY, tabKey: tab.key })
+            }}
+            onRename={(title) => submitRename(tab.key, title)}
+            onRenameCancel={() => setRenamingKey(null)}
           />
         ))}
       </div>
 
       <div ref={scrollRef} className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 py-3">
-        {!projectId && <EmptyHint>打开一个项目后，即可和 AI 讨论剧情、打磨文字。</EmptyHint>}
-        {projectId && activeTab?.loading && (
+        {activeTab?.loading && (
           <div className="flex items-center gap-2 px-1 text-sm text-muted-foreground">
             <Loader2 size={14} className="animate-spin" />
             <span>正在加载会话…</span>
           </div>
         )}
-        {projectId && !activeTab?.loading && items.length === 0 && (
+        {/* 无项目且当前会话为空：展示创作引导卡（B1） */}
+        {isGlobal && !activeTab?.loading && items.length === 0 && (
+          <GuideCard onPickPrompt={editMessage} onCreateProject={() => openCreateProject()} />
+        )}
+        {!isGlobal && !activeTab?.loading && items.length === 0 && (
           <EmptyHint>和 AI 讨论剧情、打磨文字，或让它读取章节、设定。</EmptyHint>
         )}
         {items.map((item) => (
-          <SessionItemView key={item.id} item={item} onEdit={editMessage} />
+          <SessionItemView
+            key={item.id}
+            item={item}
+            onEdit={editMessage}
+            onCreateProject={createFromProposal}
+            onRefreshProposal={() => editMessage(PROPOSAL_REFRESH_PROMPT)}
+          />
         ))}
         {activeTab?.confirm && (
           <ConfirmDiffCard confirm={activeTab.confirm} onDecide={decide} />
         )}
         {isRunning && <RunningHint items={items} />}
         {activeTab?.error && (
-          <p className="px-2 text-sm text-destructive">任务执行失败：{activeTab.error}</p>
+          <div className="flex items-center gap-2 px-2">
+            <p className="min-w-0 flex-1 text-sm text-destructive">{activeTab.error}</p>
+            {/* 失败后原地重试：复用上一条用户消息，消息不丢（D7） */}
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-6 shrink-0 px-2 text-xs"
+              onClick={() => void retry()}
+            >
+              重试
+            </Button>
+          </div>
         )}
       </div>
 
+      {/* 未配置模型：提示并引导去设置，发送也会被拦截（A4） */}
+      {hasModel === false && (
+        <div className="mx-3 mb-1 flex items-center gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-2 py-1.5 text-xs text-destructive">
+          <span className="min-w-0 flex-1">尚未配置模型，先去设置里添加一个模型再对话。</span>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-6 shrink-0 px-2 text-xs"
+            onClick={() => setView('settings')}
+          >
+            <Settings size={12} /> 去设置
+          </Button>
+        </div>
+      )}
+
       <AgentComposer
-        disabled={!projectId || sending}
+        disabled={sending}
         running={isRunning}
         height={Math.max(composerHeight, COMPOSER_MIN_HEIGHT)}
         onResize={setComposerHeight}
@@ -512,7 +759,22 @@ export function AgentPanel() {
         onSend={send}
         onStop={stop}
         referenceGroups={referenceGroups}
+        // 全局向导没有作品可引用：@ 按钮置灰并提示（D2）
+        referencesEnabled={!isGlobal}
+        placeholder={
+          isGlobal ? '说说你想写的故事，或让我帮你起个点子' : "提问或输入'/'快捷命令"
+        }
       />
+
+      {/* 会话 tab 右键菜单：渲染侧实现，定位在鼠标处 */}
+      {tabMenu && (
+        <ContextMenu
+          x={tabMenu.x}
+          y={tabMenu.y}
+          items={tabMenuItems}
+          onClose={() => setTabMenu(null)}
+        />
+      )}
 
       <ConfirmDialog
         open={archiveTarget !== null}

@@ -17,7 +17,7 @@ import { usePagination } from '@renderer/lib/use-pagination'
 import { cn } from '@renderer/lib/utils'
 import { useProjectStore } from '@renderer/store/project'
 import { useAppStore } from '@renderer/store/app'
-import { ProjectFormModal } from './ProjectFormModal'
+import { useProjectFormStore } from '@renderer/store/project-form'
 import { PROJECT_STATUS_META, PROJECT_STATUS_OPTIONS } from './project-meta'
 import type { ProjectStatus, ProjectSummary } from '@shared/types'
 
@@ -29,8 +29,9 @@ const MAX_VISIBLE_GENRES = 3
 export function ProjectHome() {
   const { projects, loading, error, load, remove } = useProjectStore()
   const openProject = useAppStore((state) => state.openProject)
-  const [modalOpen, setModalOpen] = useState(false)
-  const [editing, setEditing] = useState<ProjectSummary | null>(null)
+  // 弹窗状态提升到 store：右侧向导的「用此方案新建作品」也要打开同一个弹窗
+  const openCreateModal = useProjectFormStore((state) => state.openCreate)
+  const openEditModal = useProjectFormStore((state) => state.openEdit)
   const [deleting, setDeleting] = useState<ProjectSummary | null>(null)
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
 
@@ -61,28 +62,13 @@ export function ProjectHome() {
     return off
   }, [load])
 
-  const openCreateModal = () => {
-    setEditing(null)
-    setModalOpen(true)
-  }
-
-  const openEditModal = (project: ProjectSummary) => {
-    setEditing(project)
-    setModalOpen(true)
-  }
-
-  const closeModal = () => {
-    setModalOpen(false)
-    setEditing(null)
-  }
-
   return (
     <PageShell
       title="全部作品"
       description="从一个想法开始，或继续未完成的创作。"
       contentClassName="max-w-5xl"
       actions={
-        <Button onClick={openCreateModal}>
+        <Button onClick={() => openCreateModal()}>
           <Plus size={16} /> 新建作品
         </Button>
       }
@@ -267,8 +253,6 @@ export function ProjectHome() {
           )}
         </>
       )}
-
-      <ProjectFormModal open={modalOpen} project={editing} onClose={closeModal} />
 
       <ConfirmDialog
         open={deleting !== null}

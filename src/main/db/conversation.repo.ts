@@ -5,22 +5,28 @@ import type {
   Conversation,
   ConversationMessage,
   ConversationMessageRole,
+  ConversationScope,
   ConversationToolCall,
   ConversationToolResult
 } from '@shared/types'
 import { parseJSON, stringifyJSON } from '@shared/utils'
 
-// Agent 会话与消息的持久化：会话记录归属项目，消息保留角色、工具调用与结果摘要，
+// Agent 会话与消息的持久化：会话按「域」归属（项目 / 全局向导），消息保留角色、工具调用与结果摘要，
 // 刷新或切换会话后可据此还原时间线（步骤明细仍在 agent_step，二者按任务关联）。
+// 全局会话没有作品，project_id 存空串，映射层统一转成 null，避免上层到处判空串。
 
 interface ConversationRow {
   id: string
   project_id: string
+  scope: string
   title: string
   created_at: string
   updated_at: string
   archived_at: string | null
 }
+
+/** 全局会话在项目名位置展示的占位文案（归档列表用） */
+const GLOBAL_PROJECT_LABEL = '全局会话'
 
 interface MessageRow {
   id: string
@@ -38,7 +44,9 @@ const TITLE_MAX = 24
 function toConversation(row: ConversationRow): Conversation {
   return {
     id: row.id,
-    projectId: row.project_id,
+    scope: row.scope as ConversationScope,
+    // 全局会话库里存空串，领域层统一用 null 表示「不属于任何作品」
+    projectId: row.project_id || null,
     title: row.title,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -64,11 +72,18 @@ export function deriveConversationTitle(goal: string): string {
   return text ? text.slice(0, TITLE_MAX) : '新对话'
 }
 
-export function createConversation(input: { projectId: string; title?: string }): Conversation {
+export function createConversation(input: {
+  scope: ConversationScope
+  projectId?: string | null
+  title?: string
+}): Conversation {
+  if (input.scope === 'project' && !input.projectId) throw new Error('项目会话缺少作品归属')
   const now = new Date().toISOString()
   const row: ConversationRow = {
     id: randomUUID(),
-    project_id: input.projectId,
+    // 全局会话没有作品，project_id 存空串以满足列的非空约束
+    project_id: input.scope === 'project' ? (input.projectId ?? '') : '',
+    scope: input.scope,
     title: input.title || '新对话',
     created_at: now,
     updated_at: now,
@@ -76,8 +91,8 @@ export function createConversation(input: { projectId: string; title?: string })
   }
   getDatabase()
     .prepare(
-      `INSERT INTO conversation (id, project_id, title, created_at, updated_at, archived_at)
-       VALUES (@id, @project_id, @title, @created_at, @updated_at, @archived_at)`
+      `INSERT INTO conversation (id, project_id, scope, title, created_at, updated_at, archived_at)
+       VALUES (@id, @project_id, @scope, @title, @created_at, @updated_at, @archived_at)`
     )
     .run(row)
   return toConversation(row)
@@ -91,30 +106,66 @@ export function getConversation(conversationId: string): Conversation {
   return toConversation(row)
 }
 
-/** 列出项目的会话（最近更新在前，不含已归档），供面板切换 */
-export function listConversations(projectId: string): Conversation[] {
-  const rows = getDatabase()
+/**
+ * 列出某一域的会话（最近更新在前，不含已归档），供面板切换。
+ * 全局域不按作品过滤；项目域必须给出 projectId，避免把别的作品的会话混进来。
+ */
+export function listConversations(input: {
+  scope: ConversationScope
+  projectId?: string | null
+}): Conversation[] {
+  const db = getDatabase()
+  if (input.scope === 'global') {
+    const rows = db
+      .prepare(
+        `SELECT * FROM conversation
+         WHERE scope = 'global' AND archived_at IS NULL
+         ORDER BY updated_at DESC`
+      )
+      .all() as ConversationRow[]
+    return rows.map(toConversation)
+  }
+  if (!input.projectId) throw new Error('列出项目会话缺少 projectId')
+  const rows = db
     .prepare(
       `SELECT * FROM conversation
-       WHERE project_id = ? AND archived_at IS NULL
+       WHERE scope = 'project' AND project_id = ? AND archived_at IS NULL
        ORDER BY updated_at DESC`
     )
-    .all(projectId) as ConversationRow[]
+    .all(input.projectId) as ConversationRow[]
   return rows.map(toConversation)
 }
 
-/** 列出所有项目的已归档会话（按归档时间倒序），供设置页存储管理展示 */
+/**
+ * 列出所有域的已归档会话（按归档时间倒序），供设置页存储管理展示。
+ * 全局会话没有对应作品，用 LEFT JOIN + 占位名，避免被内连接静默过滤掉。
+ */
 export function listArchivedConversations(): ArchivedConversation[] {
   const rows = getDatabase()
     .prepare(
       `SELECT c.*, p.name AS project_name
        FROM conversation c
-       JOIN project p ON p.id = c.project_id
+       LEFT JOIN project p ON p.id = c.project_id
        WHERE c.archived_at IS NOT NULL
        ORDER BY c.archived_at DESC`
     )
-    .all() as (ConversationRow & { project_name: string })[]
-  return rows.map((row) => ({ ...toConversation(row), projectName: row.project_name }))
+    .all() as (ConversationRow & { project_name: string | null })[]
+  return rows.map((row) => ({
+    ...toConversation(row),
+    projectName: row.project_name || GLOBAL_PROJECT_LABEL
+  }))
+}
+
+/**
+ * 重命名会话：只更新标题。
+ * 刻意不动 updated_at——改个名字不应把会话顶到历史列表最前面。
+ */
+export function renameConversation(conversationId: string, title: string): Conversation {
+  const result = getDatabase()
+    .prepare('UPDATE conversation SET title = ? WHERE id = ?')
+    .run(title, conversationId)
+  if (result.changes === 0) throw new Error('会话不存在或已被清理')
+  return getConversation(conversationId)
 }
 
 /** 归档会话：归档后不再出现在历史列表，也不能继续打开查看 */
@@ -187,9 +238,24 @@ export function appendMessage(input: {
   return toMessage(row)
 }
 
-/** 按时间顺序读取会话消息 */
-export function listMessages(conversationId: string): ConversationMessage[] {
-  const rows = getDatabase()
+/**
+ * 按时间顺序读取会话消息。
+ * 传入 limit 时只取最近 limit 条（续接会话回喂模型时用），返回顺序仍是时间正序。
+ */
+export function listMessages(conversationId: string, limit?: number): ConversationMessage[] {
+  const db = getDatabase()
+  if (limit && limit > 0) {
+    const rows = db
+      .prepare(
+        `SELECT * FROM message
+         WHERE conversation_id = ?
+         ORDER BY created_at DESC, rowid DESC
+         LIMIT ?`
+      )
+      .all(conversationId, limit) as MessageRow[]
+    return rows.reverse().map(toMessage)
+  }
+  const rows = db
     .prepare('SELECT * FROM message WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC')
     .all(conversationId) as MessageRow[]
   return rows.map(toMessage)

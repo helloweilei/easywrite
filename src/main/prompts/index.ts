@@ -1,4 +1,5 @@
 import type { ChatMessage } from '../llm/client'
+import { CHARACTER_NAMING_SKILL_PROMPT } from './skill-presets'
 
 // 各创作任务的提示词模板。结构化任务（世界观/角色/大纲）要求模型只输出 JSON，正文任务只输出纯文本。
 
@@ -109,10 +110,15 @@ export function buildWorldMessages(idea: string): ChatMessage[] {
   ]
 }
 
-/** 生成主要角色（JSON） */
+/** 生成主要角色（JSON）：批量起名最容易套路化，系统提示里常驻「角色起名」原则 */
 export function buildCharactersMessages(idea: string, world: string): ChatMessage[] {
   return [
-    { role: 'system', content: '你是小说角色设计专家，只输出 JSON，不要任何多余文字。' },
+    {
+      role: 'system',
+      content: ['你是小说角色设计专家，只输出 JSON，不要任何多余文字。', CHARACTER_NAMING_SKILL_PROMPT].join(
+        '\n\n'
+      )
+    },
     {
       role: 'user',
       content: `基于以下创意与世界观，设计主要角色。\n创意：「${idea}」\n世界观：${world}\n\n输出 JSON：{"characters":[{"name":"角色名","profile":"人设描述"}]}，包含 3-5 个角色（含主角与关键配角/反派），人设涵盖外貌、性格、背景、目标与能力，每个 80-150 字。`

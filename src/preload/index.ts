@@ -18,6 +18,7 @@ import type {
   ArchivedConversation,
   Conversation,
   ConversationMessage,
+  ConversationScope,
   IpcResult
 } from '@shared/types'
 import type {
@@ -175,12 +176,16 @@ const api = {
     send: (input: AgentSendInput) => invoke<void>(IPC_CHANNELS.agent.send, input),
     stop: (input: AgentStopInput) => invoke<void>(IPC_CHANNELS.agent.stop, input),
     confirm: (input: AgentConfirmInput) => invoke<void>(IPC_CHANNELS.agent.confirm, input),
-    conversations: (projectId: string) =>
-      invoke<Conversation[]>(IPC_CHANNELS.agent.conversations, { projectId }),
+    /** 按域读取会话列表：项目域需带 projectId，全局域不带 */
+    conversations: (input: { scope: ConversationScope; projectId?: string }) =>
+      invoke<Conversation[]>(IPC_CHANNELS.agent.conversations, input),
     messages: (conversationId: string) =>
       invoke<ConversationMessage[]>(IPC_CHANNELS.agent.messages, { conversationId }),
     task: (taskId: string) =>
       invoke<{ task: AgentTask; steps: AgentStep[] }>(IPC_CHANNELS.agent.task, { taskId }),
+    /** 重命名会话：返回更新后的会话，渲染进程据此同步 tab 标题 */
+    renameConversation: (input: { conversationId: string; title: string }) =>
+      invoke<Conversation>(IPC_CHANNELS.agent.renameConversation, input),
     /** 归档会话：归档后从历史列表隐藏且不可继续查看 */
     archiveConversation: (conversationId: string) =>
       invoke<void>(IPC_CHANNELS.agent.archiveConversation, { conversationId }),

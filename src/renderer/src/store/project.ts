@@ -8,7 +8,8 @@ interface ProjectState {
   loading: boolean
   error: string | null
   load: () => Promise<void>
-  create: (input: CreateProjectInput) => Promise<void>
+  /** 返回新建的作品：向导流程创建成功后要立刻打开它 */
+  create: (input: CreateProjectInput) => Promise<Project>
   update: (input: UpdateProjectInput) => Promise<Project>
   remove: (id: string) => Promise<void>
 }
@@ -30,8 +31,9 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   },
 
   create: async (input) => {
-    unwrap(await window.api.project.create(input))
+    const project = unwrap(await window.api.project.create(input))
     await get().load()
+    return project
   },
 
   update: async (input) => {

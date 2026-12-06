@@ -11,7 +11,11 @@ import {
   parseAgentTargets,
   type BookSnapshot
 } from './targets'
-import { buildAgentSystemPrompt } from './context'
+import {
+  appendAutoNamingGuidance,
+  buildAgentSystemPrompt,
+  buildGlobalWizardPrompt
+} from './context'
 import { buildToolDefinitions, getTool, type AgentTool, type AgentToolContext } from './registry'
 import { truncateToolResult } from './summary'
 import { shouldConfirm } from './policy'
@@ -31,10 +35,19 @@ import {
   type ParsedToolCall
 } from './protocol'
 import type { AgentMessage } from '../llm/client'
-import type { AgentConfirmDecision, AgentTarget, AgentTrustScope } from '@shared/types'
+import { PROPOSAL_TOOL_NAME } from '@shared/types'
+import { buildHistoryMessages, HISTORY_MESSAGE_LIMIT } from './history'
+import type {
+  AgentConfirmDecision,
+  AgentTarget,
+  AgentTrustScope,
+  ConversationScope
+} from '@shared/types'
 
 // 单任务运行约束：默认最多 12 步；单步超时与 token 预算在后续迭代接入（先保证取消与步数上限）
 const MAX_STEPS = 12
+// 全局向导没有作品上下文、只有方案卡一个工具，预算收紧到 4 步，防止空转烧 token
+const GLOBAL_MAX_STEPS = 4
 // 标记泄漏纠正重试上限：防止「纠正 -> 再泄漏」死循环
 const MAX_LEAK_RETRIES = 2
 // 「回复未包含函数调用」的提醒重试上限：超过则把最后一次文本作为最终答复兜底结束。
@@ -87,9 +100,13 @@ function emitTask(
   })
 }
 
-/** 任务入参：会话可选（缺省时新建），targets 可选（渲染层已解析时直接使用） */
+/**
+ * 任务入参：会话可选（缺省时新建），targets 可选（渲染层已解析时直接使用）。
+ * 全局域没有作品归属，projectId 缺省即视为全局向导任务。
+ */
 export interface AgentRunInput {
-  projectId: string
+  scope: ConversationScope
+  projectId?: string | null
   goal: string
   conversationId?: string
   targets?: AgentTarget[]
@@ -139,18 +156,37 @@ function resolveTargets(
  * 用户消息、工具结果与最终答复写入会话表，供面板回看与切换会话。
  */
 export async function runAgentTask(input: AgentRunInput): Promise<void> {
-  const { projectId, goal } = input
+  const { goal, scope } = input
+  const projectId = scope === 'project' ? (input.projectId ?? null) : null
+  if (scope === 'project' && !projectId) throw new Error('项目会话缺少作品归属')
+
+  // 先确认模型可用：未配置模型时不建会话、不建任务，避免留下空任务与空会话
+  const model = getActiveModel()
+
   const conversation = input.conversationId
     ? conversationRepo.getConversation(input.conversationId)
     : conversationRepo.createConversation({
+        scope,
         projectId,
         title: conversationRepo.deriveConversationTitle(goal)
       })
-  // 会话必须属于当前项目，避免不同作品的消息串到一起
-  if (conversation.projectId !== projectId) throw new Error('会话不属于当前项目')
+  // 会话必须属于同一域（同一作品），避免不同作品或全局会话的消息串到一起
+  if (conversation.scope !== scope || conversation.projectId !== projectId) {
+    throw new Error(scope === 'global' ? '会话不属于全局域' : '会话不属于当前项目')
+  }
 
+  // 续接会话：先取历史、再写入本轮输入，避免把本次输入也当成历史回喂；
+  // 没有历史时模型会把「我选第三个」当成全新对话，答非所问
+  const historyMessages = buildHistoryMessages(
+    conversationRepo.listMessages(conversation.id, HISTORY_MESSAGE_LIMIT)
+  )
   conversationRepo.appendMessage({ conversationId: conversation.id, role: 'user', content: goal })
-  const task = agentRepo.createTask({ projectId, goal, conversationId: conversation.id })
+  const task = agentRepo.createTask({
+    scope,
+    projectId,
+    goal,
+    conversationId: conversation.id
+  })
   const controller = new AbortController()
   registry.set(task.id, controller)
 
@@ -167,15 +203,30 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
     })
   }
 
-  const model = getActiveModel()
-  const tools = buildToolDefinitions()
+  // 全局域只注册方案卡工具：没有作品可读，@ 引用也无从解析
+  const tools = buildToolDefinitions(scope)
   // finish 工具只出现在 native 模式的 tools 参数里（react 模式用 {"final":...} 显式结束，无需它）
   const toolsWithFinish = [...tools, buildFinishToolDefinition()]
-  const { lines: targetLines } = resolveTargets(projectId, goal, input.targets)
+  const { lines: targetLines } =
+    scope === 'project' && projectId
+      ? resolveTargets(projectId, goal, input.targets)
+      : { lines: [] }
   const messages: AgentMessage[] = [
-    { role: 'system', content: buildAgentSystemPrompt(projectId, targetLines) },
+    {
+      role: 'system',
+      content:
+        scope === 'global' || !projectId
+          ? buildGlobalWizardPrompt()
+          : // 任务涉及角色（点名角色、人设/起名类需求）时自动追加「角色起名」技巧
+            appendAutoNamingGuidance(buildAgentSystemPrompt(projectId, targetLines), projectId, goal)
+    },
+    // 上下文顺序：系统提示 -> 历史轮次 -> 本轮输入
+    ...historyMessages,
     { role: 'user', content: goal }
   ]
+
+  // 全局域预算更小：只有方案卡一个工具，多轮循环没有收益
+  const maxSteps = scope === 'global' ? GLOBAL_MAX_STEPS : MAX_STEPS
 
   // 首次采用原生工具调用；端点不支持时降级为文本 ReAct，并回写任务 mode
   let mode: 'native' | 'react' = 'native'
@@ -194,8 +245,8 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
         emit('cancelled', stepCount)
         return
       }
-      if (stepCount >= MAX_STEPS) {
-        throw new Error(`已达单任务最大步数（${MAX_STEPS}），请拆分为更小的任务`)
+      if (stepCount >= maxSteps) {
+        throw new Error(`已达单任务最大步数（${maxSteps}），请拆分为更小的任务`)
       }
 
       // native 模式流式泄漏抑制：伪标记（DSML 等）一旦出现即停止广播，
@@ -348,8 +399,8 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
       // 逐个执行工具调用
       for (const call of businessCalls) {
         stepCount += 1
-        if (stepCount > MAX_STEPS) {
-          throw new Error(`已达单任务最大步数（${MAX_STEPS}），请拆分为更小的任务`)
+        if (stepCount > maxSteps) {
+          throw new Error(`已达单任务最大步数（${maxSteps}），请拆分为更小的任务`)
         }
         if (controller.signal.aborted) {
           agentRepo.updateTask(task.id, { status: 'cancelled', finishedAt: new Date().toISOString() })
@@ -357,8 +408,8 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
           return
         }
 
-        // 提前定位工具：分类用于步骤打标签；未知工具按读类型兜底
-        const tool = getTool(call.name)
+        // 提前定位工具：分类用于步骤打标签；未知或不属于当前域的工具按读类型兜底
+        const tool = getTool(call.name, scope)
         const step = agentRepo.createStep({
           taskId: task.id,
           seq: stepCount,
@@ -371,7 +422,7 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
 
         const { resultText, fullResult, status, trustScope: nextTrust } = await executeCall(
           task.id,
-          projectId,
+          projectId ?? '',
           trustScope,
           tool,
           step.id,
@@ -384,6 +435,9 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
         broadcast(IPC_EVENTS.agentStep, { taskId: task.id, step: finished })
 
         messages.push({ role: 'tool', tool_call_id: call.id, content: resultText })
+        // 方案卡要原样存档才能还原成卡片：摘要化会截断长字段，导致历史里的卡片缺内容
+        const persistSummary =
+          call.name === PROPOSAL_TOOL_NAME && fullResult ? fullResult : resultText
         // 工具留痕写入会话：刷新后仍能看到「这一步做了什么、结果如何」
         conversationRepo.appendMessage({
           conversationId: conversation.id,
@@ -398,7 +452,7 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
               // 会话消息里存 JSON 字符串，历史回看时再解析成对象
               arguments: JSON.stringify(call.arguments),
               ok: status === 'success',
-              summary: resultText
+              summary: persistSummary
             }
           ]
         })

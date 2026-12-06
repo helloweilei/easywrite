@@ -18,6 +18,9 @@ import {
 import { Button } from '@renderer/components/ui/button'
 import { Input, Textarea } from '@renderer/components/ui/input'
 import { useProjectStore } from '@renderer/store/project'
+import { useAppStore } from '@renderer/store/app'
+import { toast } from '@renderer/store/toast'
+import type { ProjectPrefill } from '@renderer/store/project-form'
 import { unwrap } from '@renderer/lib/ipc'
 import { cn } from '@renderer/lib/utils'
 import { IPC_EVENTS } from '@shared/ipc-channels'
@@ -28,13 +31,24 @@ interface ProjectFormModalProps {
   open: boolean
   /** 传入作品时为编辑模式，否则为新建模式 */
   project: ProjectSummary | null
+  /** 新建模式的预填值（来自全局向导的方案卡） */
+  prefill?: ProjectPrefill | null
+  /** 创建成功后是否直接打开该作品（向导流程） */
+  autoOpen?: boolean
   onClose: () => void
 }
 
 /** 新建 / 编辑作品弹窗：支持书名、简介、封面、类型、写作状态与目标字数设置 */
-export function ProjectFormModal({ open, project, onClose }: ProjectFormModalProps) {
+export function ProjectFormModal({
+  open,
+  project,
+  prefill = null,
+  autoOpen = false,
+  onClose
+}: ProjectFormModalProps) {
   const create = useProjectStore((state) => state.create)
   const update = useProjectStore((state) => state.update)
+  const openProject = useAppStore((state) => state.openProject)
   const isEdit = project !== null
 
   const [name, setName] = useState('')
@@ -62,17 +76,18 @@ export function ProjectFormModal({ open, project, onClose }: ProjectFormModalPro
       setTargetWordsText(project.targetWords > 0 ? String(project.targetWords) : '')
       setStylePresetId(project.stylePresetId)
     } else {
-      setName('')
-      setSynopsis('')
+      // 新建：优先用向导方案卡的预填值，用户仍可在提交前逐项修改
+      setName(prefill?.name ?? '')
+      setSynopsis(prefill?.synopsis ?? '')
       setCover('')
-      setGenre([])
+      setGenre(prefill?.genre ?? [])
       setStatus('draft')
-      setTargetWordsText('')
+      setTargetWordsText(prefill?.targetWords ? String(prefill.targetWords) : '')
       setStylePresetId('')
     }
     setCustomGenre('')
     setError(null)
-  }, [open, project])
+  }, [open, project, prefill])
 
   // 文风列表：打开弹窗时加载；设置页新增/编辑文风后也会广播事件刷新
   useEffect(() => {
@@ -93,6 +108,13 @@ export function ProjectFormModal({ open, project, onClose }: ProjectFormModalPro
       offStyle()
     }
   }, [open])
+
+  // 向导只给「建议文风名称」，文风列表加载完成后按名称匹配到具体预设；匹配不到则保持不指定
+  useEffect(() => {
+    if (!open || project || !prefill?.styleName || styles.length === 0) return
+    const matched = styles.find((style) => style.name === prefill.styleName)
+    if (matched) setStylePresetId((current) => current || matched.id)
+  }, [open, project, prefill, styles])
 
   const handlePickCover = async () => {
     setPickingCover(true)
@@ -182,15 +204,27 @@ export function ProjectFormModal({ open, project, onClose }: ProjectFormModalPro
           status
         })
       } else {
-        await create({
+        const created = await create({
           name: name.trim(),
           synopsis: synopsis.trim() || undefined,
           genre,
           cover: cover || undefined,
           targetWords,
           stylePresetId,
-          status
+          status,
+          // 方案卡带出的角色/世界观种子随创建请求一起落库，避免新建后再手工补录
+          characterSeeds: prefill?.characterSeeds?.length ? prefill.characterSeeds : undefined,
+          worldSeeds: prefill?.worldSeeds?.length ? prefill.worldSeeds : undefined
         })
+        onClose()
+        // 向导流程：创建后直接进入作品，面板随之切到该项目的会话
+        if (autoOpen) {
+          const hasSeeds =
+            (prefill?.characterSeeds?.length ?? 0) > 0 || (prefill?.worldSeeds?.length ?? 0) > 0
+          openProject(created.id, created.name)
+          toast.success(hasSeeds ? '已创建作品，角色与世界观已一并导入' : '已创建，开始第一章吧')
+        }
+        return
       }
       onClose()
     } catch (err) {
@@ -206,6 +240,14 @@ export function ProjectFormModal({ open, project, onClose }: ProjectFormModalPro
   )
 
   const currentStyleLabel = styles.find((s) => s.id === stylePresetId)?.name ?? '默认（不指定）'
+
+  // 向导预填的种子摘要（编辑模式不写入种子，因此不展示）
+  const seedSummary = [
+    prefill?.characterSeeds?.length ? `${prefill.characterSeeds.length} 个角色` : '',
+    prefill?.worldSeeds?.length ? `${prefill.worldSeeds.length} 条世界观设定` : ''
+  ]
+    .filter(Boolean)
+    .join('、')
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
@@ -415,6 +457,13 @@ export function ProjectFormModal({ open, project, onClose }: ProjectFormModalPro
               placeholder="一句话介绍这个故事"
             />
           </label>
+
+          {/* 向导预填时明确告知会连带导入的角色与世界观数量，避免用户以为只是改了书名 */}
+          {!isEdit && seedSummary && (
+            <p className="rounded-md bg-muted px-2.5 py-1.5 text-xs text-muted-foreground">
+              将一并导入：{seedSummary}。创建后可在「角色」「世界观」页面继续修改。
+            </p>
+          )}
 
           {error && <p className="text-sm text-destructive">{error}</p>}
         </DialogBody>

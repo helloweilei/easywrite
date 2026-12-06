@@ -1,26 +1,32 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { IPC_EVENTS } from '@shared/ipc-channels'
+import { PROPOSAL_TOOL_NAME } from '@shared/types'
 import type {
   AgentConfirmDecision,
   AgentStep,
   AgentTaskStatus,
   Conversation,
-  ConversationMessage
+  ConversationMessage,
+  ConversationScope,
+  ProposalCard
 } from '@shared/types'
 import { useAppStore } from '@renderer/store/app'
 import { toast } from '@renderer/store/toast'
 import { unwrap } from '@renderer/lib/ipc'
 import type { ConfirmPayload } from '../ConfirmDiffCard'
+import { parseProposalCard } from '../proposal'
 
-// Agent 多会话状态：每个 tab 拥有独立的时间线、草稿、任务与确认卡。
-// 主进程事件带 taskId（部分带 conversationId），据此把增量路由到对应 tab，
-// 因此多个会话可以同时运行、来回切换而不串消息。
+// Agent 多会话状态：按「域」分组（全局向导 / 每个项目各一组），
+// 每组内部是多 tab 时间线，互不覆盖；主进程事件带 taskId 路由到对应 tab，
+// 因此多个会话（甚至跨域）可以同时运行、来回切换而不串消息。
 
 export type SessionItem =
   | { kind: 'message'; id: string; role: 'user' | 'assistant'; content: string }
   | { kind: 'step'; id: string; step: AgentStep }
   /** 历史里的工具留痕：只有工具名与结果摘要，没有实时步骤的完整入参 */
   | { kind: 'tool'; id: string; tool: string | null; ok: boolean; content: string }
+  /** 全局向导产出的作品方案卡（结构化数据，渲染成卡片而非普通气泡） */
+  | { kind: 'proposal'; id: string; card: ProposalCard }
 
 /** 一个会话 tab 的完整状态 */
 export interface AgentTab {
@@ -37,6 +43,18 @@ export interface AgentTab {
   confirm: ConfirmPayload | null
   /** 正在从主进程读取历史消息 */
   loading: boolean
+}
+
+/** 一个域下的会话组：全局域与每个项目各一套，切换域只换显示 */
+interface ScopeGroup {
+  tabs: AgentTab[]
+  activeKey: string
+}
+
+/** 历史会话列表：按域分段展示（E2） */
+export interface ConversationHistory {
+  project: Conversation[]
+  global: Conversation[]
 }
 
 interface AgentTaskEvent {
@@ -61,6 +79,12 @@ const DEFAULT_TITLE = '新对话'
 const TITLE_MAX = 24
 /** 同时打开的会话上限：超出时挤掉最早的非活动 tab */
 const MAX_TABS = 8
+/** 全局域在分组表里的键；项目域用 `project:<id>`，保证切换作品时不互相覆盖 */
+const GLOBAL_SCOPE_KEY = 'global'
+
+function projectScopeKey(projectId: string): string {
+  return `project:${projectId}`
+}
 
 /** 由首条用户输入生成 tab 标题，与主进程的会话标题口径一致 */
 function titleFromGoal(goal: string): string {
@@ -68,23 +92,51 @@ function titleFromGoal(goal: string): string {
   return text ? text.slice(0, TITLE_MAX) : DEFAULT_TITLE
 }
 
+export function createBlankTab(): AgentTab {
+  return {
+    key: crypto.randomUUID(),
+    conversationId: null,
+    title: DEFAULT_TITLE,
+    items: [],
+    draft: '',
+    taskId: null,
+    status: null,
+    error: null,
+    confirm: null,
+    loading: false
+  }
+}
+
+function createGroup(): ScopeGroup {
+  const tab = createBlankTab()
+  return { tabs: [tab], activeKey: tab.key }
+}
+
 /**
  * tool 消息 -> 步骤卡片数据。
  * 新记录带有工具名、分类与入参，直接还原成与实时一致的 ToolCallCard；
  * 旧记录（缺参数）退化成一行留痕，避免历史里出现空白卡片。
+ * 全局向导的方案卡转成卡片项，回看时仍然是可操作的方案卡。
  */
 function toToolItem(message: ConversationMessage, seq: number): SessionItem {
   const result = message.toolResults?.[0]
   const call = message.toolCalls?.[0]
   const tool = result?.tool ?? call?.name
   const rawArguments = result?.arguments ?? call?.arguments
+  const summary = result?.summary ?? message.content
+
+  if (tool === PROPOSAL_TOOL_NAME) {
+    const card = parseProposalCard(summary)
+    if (card) return { kind: 'proposal', id: message.id, card }
+  }
+
   if (!tool || !rawArguments) {
     return {
       kind: 'tool',
       id: message.id,
       tool: tool ?? null,
       ok: result?.ok ?? true,
-      content: result?.summary ?? message.content
+      content: summary
     }
   }
 
@@ -104,7 +156,7 @@ function toToolItem(message: ConversationMessage, seq: number): SessionItem {
     tool,
     category: result?.category ?? 'read',
     arguments: args,
-    result: result?.summary ?? message.content,
+    result: summary,
     status: result?.ok === false ? 'failed' : 'success',
     startedAt: message.createdAt,
     finishedAt: message.createdAt
@@ -120,85 +172,149 @@ function toSessionItems(messages: ConversationMessage[]): SessionItem[] {
   })
 }
 
-export function createBlankTab(): AgentTab {
-  return {
-    key: crypto.randomUUID(),
-    conversationId: null,
-    title: DEFAULT_TITLE,
-    items: [],
-    draft: '',
-    taskId: null,
-    status: null,
-    error: null,
-    confirm: null,
-    loading: false
-  }
-}
-
 export function useAgentTabs() {
   const projectId = useAppStore((s) => s.projectId)
-  const [tabs, setTabs] = useState<AgentTab[]>(() => [createBlankTab()])
-  const [activeKey, setActiveKey] = useState<string>(() => tabs[0]?.key ?? '')
-  /** 历史会话列表（按最近活跃排序），供「历史会话」菜单展示 */
-  const [history, setHistory] = useState<Conversation[]>([])
+  // 面板当前展示的域：默认跟随是否有作品，也可由用户在历史菜单里主动切到全局
+  const [domain, setDomain] = useState<ConversationScope>(projectId ? 'project' : 'global')
+  const [groups, setGroups] = useState<Record<string, ScopeGroup>>({})
+  const [history, setHistory] = useState<ConversationHistory>({ project: [], global: [] })
   const [sending, setSending] = useState(false)
+  /** 是否已配置模型：null 表示尚未探测（不显示提示，避免闪烁） */
+  const [hasModel, setHasModel] = useState<boolean | null>(null)
+
+  const scopeKey = domain === 'global' || !projectId ? GLOBAL_SCOPE_KEY : projectScopeKey(projectId)
+  const group = groups[scopeKey]
+  const tabs = group?.tabs ?? []
+  const activeKey = group?.activeKey ?? ''
+  const activeTab = tabs.find((tab) => tab.key === activeKey) ?? tabs[0]
 
   // 事件回调运行在订阅闭包里，统一通过 ref 读取最新状态
   const projectIdRef = useRef(projectId)
   projectIdRef.current = projectId
-  const tabsRef = useRef(tabs)
-  tabsRef.current = tabs
-  const activeKeyRef = useRef(activeKey)
-  activeKeyRef.current = activeKey
-  /** taskId -> tab.key：未带 conversationId 的 delta/step 事件靠它路由 */
-  const taskKeyRef = useRef(new Map<string, string>())
-  /** 刚发出、尚未拿到会话 id 的 tab：新会话的首个任务事件据此认领，避免被切到别的 tab */
-  const pendingTabKeyRef = useRef<string | null>(null)
+  const domainRef = useRef(domain)
+  domainRef.current = domain
+  const scopeKeyRef = useRef(scopeKey)
+  scopeKeyRef.current = scopeKey
+  const groupsRef = useRef(groups)
+  groupsRef.current = groups
+  const activeTabRef = useRef(activeTab)
+  activeTabRef.current = activeTab
+  /** taskId -> 所属 tab：未带 conversationId 的 delta/step 事件靠它路由 */
+  const taskRef = useRef(new Map<string, { scopeKey: string; tabKey: string }>())
+  /** 刚发出、尚未拿到会话 id 的 tab：新会话的首个任务事件据此认领 */
+  const pendingRef = useRef<{ scopeKey: string; tabKey: string } | null>(null)
 
-  const updateTab = useCallback((key: string, updater: (tab: AgentTab) => AgentTab): void => {
-    setTabs((prev) => prev.map((tab) => (tab.key === key ? updater(tab) : tab)))
+  const updateGroup = useCallback(
+    (key: string, updater: (group: ScopeGroup) => ScopeGroup): void => {
+      setGroups((prev) => {
+        const current = prev[key]
+        if (!current) return prev
+        return { ...prev, [key]: updater(current) }
+      })
+    },
+    []
+  )
+
+  const updateTab = useCallback(
+    (key: string, tabKey: string, updater: (tab: AgentTab) => AgentTab): void => {
+      updateGroup(key, (current) => ({
+        ...current,
+        tabs: current.tabs.map((tab) => (tab.key === tabKey ? updater(tab) : tab))
+      }))
+    },
+    [updateGroup]
+  )
+
+  const setActiveKey = useCallback((tabKey: string): void => {
+    const key = scopeKeyRef.current
+    updateGroup(key, (current) => ({ ...current, activeKey: tabKey }))
+  }, [updateGroup])
+
+  /** 同时刷新两段历史（有项目时历史菜单要分组展示「本项目 / 全局」） */
+  const refreshHistory = useCallback(async (): Promise<void> => {
+    const currentProject = projectIdRef.current
+    const [projectList, globalList] = await Promise.all([
+      currentProject
+        ? window.api.agent
+            .conversations({ scope: 'project', projectId: currentProject })
+            .then(unwrap)
+            .catch(() => [] as Conversation[])
+        : Promise.resolve([] as Conversation[]),
+      window.api.agent
+        .conversations({ scope: 'global' })
+        .then(unwrap)
+        .catch(() => [] as Conversation[])
+    ])
+    setHistory({ project: projectList, global: globalList })
   }, [])
 
-  const refreshHistory = useCallback(async (): Promise<void> => {
-    const current = projectIdRef.current
-    if (!current) return
-    try {
-      setHistory(unwrap(await window.api.agent.conversations(current)))
-    } catch {
-      // 历史列表读取失败不影响对话本身
+  // 探测模型配置：未配置时输入框上方提示并拦截发送（A4）
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      try {
+        const models = unwrap(await window.api.model.list())
+        if (!cancelled) setHasModel(models.length > 0)
+      } catch {
+        // 探测失败按「有模型」处理，让主进程给出真实报错
+      }
+    })()
+    return () => {
+      cancelled = true
     }
   }, [])
 
-  // 切换项目：重置为单个空白 tab，并自动打开最近一次会话
+  // 切换域（含切换作品）：确保该域有一套 tab，并在首次进入时回填最近一次会话
   useEffect(() => {
-    const blank = createBlankTab()
-    setTabs([blank])
-    setActiveKey(blank.key)
-    setHistory([])
-    taskKeyRef.current.clear()
-    pendingTabKeyRef.current = null
-    if (!projectId) return
+    const key = scopeKey
+    const currentProject = projectId
+    setGroups((prev) => (prev[key] ? prev : { ...prev, [key]: createGroup() }))
 
     let cancelled = false
     void (async () => {
       try {
-        const list = unwrap(await window.api.agent.conversations(projectId))
+        const [projectList, globalList] = await Promise.all([
+          currentProject
+            ? window.api.agent
+                .conversations({ scope: 'project', projectId: currentProject })
+                .then(unwrap)
+                .catch(() => [] as Conversation[])
+            : Promise.resolve([] as Conversation[]),
+          window.api.agent
+            .conversations({ scope: 'global' })
+            .then(unwrap)
+            .catch(() => [] as Conversation[])
+        ])
         if (cancelled) return
-        setHistory(list)
-        const latest = list[0]
+        setHistory({ project: projectList, global: globalList })
+
+        const latest = (key === GLOBAL_SCOPE_KEY ? globalList : projectList)[0]
         if (!latest) return
         const messages = unwrap(await window.api.agent.messages(latest.id))
         if (cancelled) return
-        updateTab(blank.key, (tab) =>
-          tab.conversationId || tab.items.length > 0
-            ? tab
-            : {
-                ...tab,
-                conversationId: latest.id,
-                title: latest.title,
-                items: toSessionItems(messages)
-              }
-        )
+        // 仅当该组还是空白 tab 时回填，避免覆盖用户已打开的会话
+        setGroups((prev) => {
+          const current = prev[key]
+          if (!current) return prev
+          const blank = current.tabs.find((tab) => !tab.conversationId && tab.items.length === 0)
+          if (!blank) return prev
+          return {
+            ...prev,
+            [key]: {
+              ...current,
+              tabs: current.tabs.map((tab) =>
+                tab.key === blank.key
+                  ? {
+                      ...tab,
+                      conversationId: latest.id,
+                      title: latest.title,
+                      items: toSessionItems(messages)
+                    }
+                  : tab
+              )
+            }
+          }
+        })
       } catch {
         // 历史回填失败时保持空白会话，用户仍可主动打开历史
       }
@@ -206,30 +322,49 @@ export function useAgentTabs() {
     return () => {
       cancelled = true
     }
-  }, [projectId, updateTab])
+  }, [scopeKey, projectId])
+
+  // 切换作品：面板自动切到该项目的会话；返回首页则回到全局域（A5）
+  useEffect(() => {
+    setDomain(projectId ? 'project' : 'global')
+    taskRef.current.clear()
+    pendingRef.current = null
+  }, [projectId])
 
   /**
    * 把事件路由到对应 tab：taskId 映射 -> conversationId 匹配 -> 刚发送的 tab -> 当前 tab。
-   * 新会话首轮任务的 conversationId 只有主进程才知道，靠 pending 认领最稳妥。
+   * 跨域事件也走同一套映射，保证后台任务不会把内容塞进当前正在看的会话。
    */
-  const locateKey = useCallback((taskId: string, conversationId?: string): string => {
-    const mapped = taskKeyRef.current.get(taskId)
-    if (mapped && tabsRef.current.some((tab) => tab.key === mapped)) return mapped
-    if (conversationId) {
-      const matched = tabsRef.current.find((tab) => tab.conversationId === conversationId)
-      if (matched) return matched.key
-    }
-    const pending = pendingTabKeyRef.current
-    if (pending && tabsRef.current.some((tab) => tab.key === pending)) return pending
-    return activeKeyRef.current
-  }, [])
+  const locate = useCallback(
+    (taskId: string, conversationId?: string): { scopeKey: string; tabKey: string } => {
+      const mapped = taskRef.current.get(taskId)
+      if (mapped) {
+        const group = groupsRef.current[mapped.scopeKey]
+        if (group?.tabs.some((tab) => tab.key === mapped.tabKey)) return mapped
+      }
+      if (conversationId) {
+        for (const [key, current] of Object.entries(groupsRef.current)) {
+          const matched = current.tabs.find((tab) => tab.conversationId === conversationId)
+          if (matched) return { scopeKey: key, tabKey: matched.key }
+        }
+      }
+      const pending = pendingRef.current
+      if (pending) {
+        const current = groupsRef.current[pending.scopeKey]
+        if (current?.tabs.some((tab) => tab.key === pending.tabKey)) return pending
+      }
+      return { scopeKey: scopeKeyRef.current, tabKey: activeTabRef.current?.key ?? '' }
+    },
+    []
+  )
 
   useEffect(() => {
     const offDelta = window.api.events.on(IPC_EVENTS.agentDelta, (payload) => {
       const { taskId, delta } = payload as AgentDeltaEvent
       if (!delta) return
-      const key = locateKey(taskId)
-      updateTab(key, (tab) => {
+      const target = locate(taskId)
+      if (!target.tabKey) return
+      updateTab(target.scopeKey, target.tabKey, (tab) => {
         const last = tab.items[tab.items.length - 1]
         // 增量追加到最后的 assistant 消息；若无则新建一条
         if (last && last.kind === 'message' && last.role === 'assistant') {
@@ -248,8 +383,23 @@ export function useAgentTabs() {
 
     const offStep = window.api.events.on(IPC_EVENTS.agentStep, (payload) => {
       const { taskId, step } = payload as AgentStepEvent
-      const key = locateKey(taskId)
-      updateTab(key, (tab) => {
+      const target = locate(taskId)
+      if (!target.tabKey) return
+      // 方案卡：完成后转成卡片项，避免把结构化 JSON 当工具结果铺在消息区
+      const proposal =
+        step.tool === PROPOSAL_TOOL_NAME && step.status === 'success'
+          ? parseProposalCard(step.result)
+          : null
+      updateTab(target.scopeKey, target.tabKey, (tab) => {
+        if (proposal) {
+          const withoutStep = tab.items.filter(
+            (item) => !(item.kind === 'step' && item.id === step.id)
+          )
+          return {
+            ...tab,
+            items: [...withoutStep, { kind: 'proposal', id: step.id, card: proposal }]
+          }
+        }
         const exists = tab.items.some((item) => item.kind === 'step' && item.id === step.id)
         return {
           ...tab,
@@ -264,11 +414,12 @@ export function useAgentTabs() {
 
     const offTask = window.api.events.on(IPC_EVENTS.agentTask, (payload) => {
       const event = payload as AgentTaskEvent
-      const key = locateKey(event.taskId, event.conversationId)
-      taskKeyRef.current.set(event.taskId, key)
+      const target = locate(event.taskId, event.conversationId)
+      if (!target.tabKey) return
+      taskRef.current.set(event.taskId, target)
       // 会话 id 已认领，后续事件走映射即可
-      if (pendingTabKeyRef.current === key) pendingTabKeyRef.current = null
-      updateTab(key, (tab) => ({
+      if (pendingRef.current?.tabKey === target.tabKey) pendingRef.current = null
+      updateTab(target.scopeKey, target.tabKey, (tab) => ({
         ...tab,
         // 首次发送由主进程建会话，会话 id 从这里回填，后续消息才能续接
         conversationId: event.conversationId || tab.conversationId,
@@ -283,8 +434,9 @@ export function useAgentTabs() {
 
     const offConfirm = window.api.events.on(IPC_EVENTS.agentConfirm, (payload) => {
       const confirm = payload as ConfirmPayload
-      const key = locateKey(confirm.taskId)
-      updateTab(key, (tab) => ({ ...tab, confirm }))
+      const target = locate(confirm.taskId)
+      if (!target.tabKey) return
+      updateTab(target.scopeKey, target.tabKey, (tab) => ({ ...tab, confirm }))
     })
 
     return () => {
@@ -293,36 +445,67 @@ export function useAgentTabs() {
       offTask()
       offConfirm()
     }
-  }, [locateKey, updateTab, refreshHistory])
+  }, [locate, updateTab, refreshHistory])
 
+  /**
+   * 发送：按当前域派生 scope。
+   * 全局域不传 projectId、不解析 @ 引用；未配置模型时原地报错并拦截，不产生空会话。
+   * appendUser=false 用于「重试」：复用上一条用户消息，不再追加重复气泡。
+   */
   const send = useCallback(
-    async (goal: string): Promise<void> => {
-      const currentProject = projectIdRef.current
-      const tab = tabsRef.current.find((item) => item.key === activeKeyRef.current)
-      if (!currentProject || !tab) return
-      const key = tab.key
-      pendingTabKeyRef.current = key
-      updateTab(key, (current) => ({
+    async (goal: string, options?: { appendUser?: boolean }): Promise<void> => {
+      const tab = activeTabRef.current
+      const key = scopeKeyRef.current
+      if (!tab) return
+
+      try {
+        const models = unwrap(await window.api.model.list())
+        const available = models.length > 0
+        setHasModel(available)
+        if (!available) {
+          updateTab(key, tab.key, (current) => ({
+            ...current,
+            error: '尚未配置模型，请先在「设置」中添加模型'
+          }))
+          return
+        }
+      } catch {
+        // 模型列表读取失败按「已配置」处理，由主进程给出具体报错
+      }
+
+      const appendUser = options?.appendUser ?? true
+      pendingRef.current = { scopeKey: key, tabKey: tab.key }
+      updateTab(key, tab.key, (current) => ({
         ...current,
-        items: [
-          ...current.items,
-          { kind: 'message', id: crypto.randomUUID(), role: 'user', content: goal }
-        ],
+        items:
+          appendUser || current.items.length === 0
+            ? [
+                ...current.items,
+                { kind: 'message', id: crypto.randomUUID(), role: 'user', content: goal }
+              ]
+            : current.items,
         error: null,
         title: current.title === DEFAULT_TITLE ? titleFromGoal(goal) : current.title
       }))
+
+      // 未打开作品时一律走全局域，避免把任务挂到不存在的项目上
+      const currentProject = projectIdRef.current
+      const scope: ConversationScope =
+        domainRef.current === 'project' && currentProject ? 'project' : 'global'
+
       setSending(true)
       try {
         unwrap(
           await window.api.agent.send({
-            projectId: currentProject,
+            scope,
+            ...(scope === 'project' && currentProject ? { projectId: currentProject } : {}),
             goal,
             conversationId: tab.conversationId ?? undefined
           })
         )
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
-        updateTab(key, (current) => ({ ...current, error: message }))
+        updateTab(key, tab.key, (current) => ({ ...current, error: message }))
       } finally {
         setSending(false)
       }
@@ -330,138 +513,227 @@ export function useAgentTabs() {
     [updateTab]
   )
 
+  /** 重试上一条用户消息：失败后原地重发，不追加重复气泡（D7） */
+  const retry = useCallback(async (): Promise<void> => {
+    const tab = activeTabRef.current
+    if (!tab) return
+    const lastUser = [...tab.items].reverse().find((item) => item.kind === 'message' && item.role === 'user')
+    if (!lastUser || lastUser.kind !== 'message') return
+    await send(lastUser.content, { appendUser: false })
+  }, [send])
+
   const setDraft = useCallback(
     (value: string): void => {
-      updateTab(activeKeyRef.current, (tab) => ({ ...tab, draft: value }))
+      const key = scopeKeyRef.current
+      const tab = activeTabRef.current
+      if (!tab) return
+      updateTab(key, tab.key, (current) => ({ ...current, draft: value }))
     },
     [updateTab]
   )
 
   const stop = useCallback(async (): Promise<void> => {
-    const tab = tabsRef.current.find((item) => item.key === activeKeyRef.current)
+    const tab = activeTabRef.current
     if (!tab?.taskId) return
     try {
       unwrap(await window.api.agent.stop({ taskId: tab.taskId }))
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
-      updateTab(tab.key, (current) => ({ ...current, error: message }))
+      updateTab(scopeKeyRef.current, tab.key, (current) => ({ ...current, error: message }))
     }
   }, [updateTab])
 
   const decide = useCallback(
     async (decision: AgentConfirmDecision): Promise<void> => {
-      const tab = tabsRef.current.find((item) => item.key === activeKeyRef.current)
+      const tab = activeTabRef.current
       const confirm = tab?.confirm
       if (!tab || !confirm) return
-      updateTab(tab.key, (current) => ({ ...current, confirm: null }))
+      const key = scopeKeyRef.current
+      updateTab(key, tab.key, (current) => ({ ...current, confirm: null }))
       try {
         unwrap(
           await window.api.agent.confirm({ taskId: confirm.taskId, stepId: confirm.stepId, decision })
         )
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
-        updateTab(tab.key, (current) => ({ ...current, error: message }))
+        updateTab(key, tab.key, (current) => ({ ...current, error: message }))
       }
     },
     [updateTab]
   )
 
-  /** 打开历史会话：已打开则切过去，否则复用空白 tab 或新增 tab */
+  /**
+   * 打开历史会话：已打开则切过去，否则复用该域的空白 tab 或新增 tab。
+   * 全局会话可以在打开作品的情况下回看，此时面板切到全局域（仍是向导模式）。
+   */
   const openConversation = useCallback(
     async (conversation: Conversation): Promise<void> => {
-      const opened = tabsRef.current.find((tab) => tab.conversationId === conversation.id)
-      if (opened) {
-        setActiveKey(opened.key)
-        return
-      }
+      if (conversation.scope === 'project' && !conversation.projectId) return
+      const targetKey =
+        conversation.scope === 'global'
+          ? GLOBAL_SCOPE_KEY
+          : projectScopeKey(conversation.projectId as string)
 
-      const blank = tabsRef.current.find((tab) => !tab.conversationId && tab.items.length === 0)
-      let key: string
-      if (blank) {
-        key = blank.key
-        updateTab(key, (tab) => ({
-          ...tab,
-          conversationId: conversation.id,
-          title: conversation.title,
-          loading: true,
-          items: [],
-          error: null
-        }))
-      } else {
-        // 超出上限时先挤掉最早的非活动 tab
-        if (tabsRef.current.length >= MAX_TABS) {
-          const victim = tabsRef.current.find((tab) => tab.key !== activeKeyRef.current)
-          if (victim) setTabs(tabsRef.current.filter((tab) => tab.key !== victim.key))
+      setDomain(conversation.scope)
+
+      // 目标组可能尚未创建：先在本地算出目标组（UUID 只生成一次）再整体写回，
+      // 避免在 setState 的 updater 里产生副作用，导致 tabKey 与实际写入的状态不一致
+      const current = groupsRef.current[targetKey] ?? createGroup()
+      const opened = current.tabs.find((tab) => tab.conversationId === conversation.id)
+      const blank = opened
+        ? undefined
+        : current.tabs.find((tab) => !tab.conversationId && tab.items.length === 0)
+
+      let tabKey: string
+      let nextGroup: ScopeGroup
+      if (opened) {
+        tabKey = opened.key
+        nextGroup = { ...current, activeKey: opened.key }
+      } else if (blank) {
+        tabKey = blank.key
+        nextGroup = {
+          ...current,
+          activeKey: blank.key,
+          tabs: current.tabs.map((tab) =>
+            tab.key === blank.key
+              ? {
+                  ...tab,
+                  conversationId: conversation.id,
+                  title: conversation.title,
+                  loading: true,
+                  items: [],
+                  error: null
+                }
+              : tab
+          )
         }
+      } else {
         const tab: AgentTab = {
           ...createBlankTab(),
           conversationId: conversation.id,
           title: conversation.title,
           loading: true
         }
-        key = tab.key
-        setTabs((prev) => [...prev, tab])
+        tabKey = tab.key
+        // 超出上限时先挤掉最早的非活动 tab
+        const kept =
+          current.tabs.length >= MAX_TABS
+            ? current.tabs.filter((item) => item.key !== current.activeKey)
+            : current.tabs
+        nextGroup = { tabs: [...kept, tab], activeKey: tab.key }
       }
-      setActiveKey(key)
+      setGroups((prev) => ({ ...prev, [targetKey]: nextGroup }))
 
       try {
         const messages = unwrap(await window.api.agent.messages(conversation.id))
-        updateTab(key, (tab) => ({ ...tab, items: toSessionItems(messages), loading: false }))
+        updateTab(targetKey, tabKey, (tab) => ({
+          ...tab,
+          items: toSessionItems(messages),
+          loading: false
+        }))
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
-        updateTab(key, (tab) => ({ ...tab, loading: false, error: message }))
+        updateTab(targetKey, tabKey, (tab) => ({ ...tab, loading: false, error: message }))
       }
     },
-    [updateTab]
+    [updateGroup, updateTab]
   )
 
-  const closeTab = useCallback((key: string): void => {
-    const prev = tabsRef.current
-    const index = prev.findIndex((tab) => tab.key === key)
-    if (index === -1) return
-    const next = prev.filter((tab) => tab.key !== key)
-    // 关掉最后一个会话时补一个空白 tab，面板不会进入无会话状态
-    if (next.length === 0) {
-      const blank = createBlankTab()
-      setTabs([blank])
-      setActiveKey(blank.key)
-      return
-    }
-    setTabs(next)
-    if (key === activeKeyRef.current) setActiveKey(next[Math.min(index, next.length - 1)].key)
-  }, [])
+  const closeTab = useCallback(
+    (tabKey: string): void => {
+      const key = scopeKeyRef.current
+      updateGroup(key, (group) => {
+        const index = group.tabs.findIndex((tab) => tab.key === tabKey)
+        if (index === -1) return group
+        const next = group.tabs.filter((tab) => tab.key !== tabKey)
+        // 关掉最后一个会话时补一个空白 tab，面板不会进入无会话状态
+        if (next.length === 0) return createGroup()
+        return {
+          tabs: next,
+          activeKey:
+            tabKey === group.activeKey ? next[Math.min(index, next.length - 1)].key : group.activeKey
+        }
+      })
+    },
+    [updateGroup]
+  )
 
-  /** 新建会话：复用已有空白 tab，避免堆叠多个「新对话」 */
+  /** 新建会话：复用当前域已有的空白 tab，避免堆叠多个「新对话」 */
   const startNewConversation = useCallback((): void => {
-    const blank = tabsRef.current.find(
-      (tab) => !tab.conversationId && tab.items.length === 0 && !tab.loading
-    )
-    if (blank) {
-      setActiveKey(blank.key)
-      return
-    }
-    const tab = createBlankTab()
-    setTabs((prev) => [...prev, tab])
-    setActiveKey(tab.key)
-  }, [])
+    const key = scopeKeyRef.current
+    updateGroup(key, (group) => {
+      const blank = group.tabs.find(
+        (tab) => !tab.conversationId && tab.items.length === 0 && !tab.loading
+      )
+      if (blank) return { ...group, activeKey: blank.key }
+      const tab = createBlankTab()
+      return { tabs: [...group.tabs, tab], activeKey: tab.key }
+    })
+  }, [updateGroup])
+
+  /**
+   * 重命名会话：先就地更新标题，已落库的会话再同步写库并刷新历史列表。
+   * 未落库的空白 tab 只改本地标题——首次发送时会由主进程按首条输入生成标题。
+   */
+  const renameTab = useCallback(
+    async (tabKey: string, rawTitle: string): Promise<void> => {
+      const title = rawTitle.replace(/\s+/g, ' ').trim().slice(0, TITLE_MAX)
+      if (!title) return
+      const key = scopeKeyRef.current
+      const tab = groupsRef.current[key]?.tabs.find((item) => item.key === tabKey)
+      if (!tab) return
+
+      updateTab(key, tabKey, (current) => ({ ...current, title }))
+      if (!tab.conversationId) return
+
+      try {
+        const updated = unwrap(
+          await window.api.agent.renameConversation({ conversationId: tab.conversationId, title })
+        )
+        updateTab(key, tabKey, (current) => ({ ...current, title: updated.title }))
+        await refreshHistory()
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : String(err))
+      }
+    },
+    [refreshHistory, updateTab]
+  )
 
   /** 归档会话：关闭对应 tab 并移出历史列表（归档后不可继续查看） */
   const archiveConversation = useCallback(
     async (conversationId: string): Promise<void> => {
       try {
         unwrap(await window.api.agent.archiveConversation(conversationId))
-        const tab = tabsRef.current.find((item) => item.conversationId === conversationId)
-        if (tab) closeTab(tab.key)
+        // 会话可能属于任一域，逐个分组查找对应 tab
+        setGroups((prev) => {
+          const next: Record<string, ScopeGroup> = {}
+          for (const [key, group] of Object.entries(prev)) {
+            const target = group.tabs.find((tab) => tab.conversationId === conversationId)
+            if (!target) {
+              next[key] = group
+              continue
+            }
+            const remaining = group.tabs.filter((tab) => tab.key !== target.key)
+            next[key] =
+              remaining.length === 0
+                ? createGroup()
+                : {
+                    tabs: remaining,
+                    activeKey:
+                      group.activeKey === target.key ? remaining[0].key : group.activeKey
+                  }
+          }
+          return next
+        })
         await refreshHistory()
         toast.success('会话已归档，可在设置 → 存储管理中删除')
       } catch (err) {
         toast.error(err instanceof Error ? err.message : String(err))
       }
     },
-    [closeTab, refreshHistory]
+    [refreshHistory]
   )
 
-  const activeTab = tabs.find((tab) => tab.key === activeKey) ?? tabs[0]
   const isRunning =
     activeTab?.status === 'pending' ||
     activeTab?.status === 'running' ||
@@ -471,17 +743,21 @@ export function useAgentTabs() {
     tabs,
     activeKey,
     activeTab,
+    domain,
     history,
     sending,
+    hasModel,
     isRunning,
     setActiveKey,
     openConversation,
+    renameTab,
     archiveConversation,
     closeTab,
     startNewConversation,
     refreshHistory,
     setDraft,
     send,
+    retry,
     stop,
     decide
   }

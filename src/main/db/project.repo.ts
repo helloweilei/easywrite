@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { getDatabase } from './index'
+import * as contentRepo from './content.repo'
 import {
   deleteProjectDir,
   readProjectCoverDataUrl,
@@ -115,6 +116,14 @@ export function createProject(input: CreateProjectInput): Project {
       created_at: now,
       updated_at: now
     })
+
+  // 方案卡种子：随作品一起落库，用户不必新建后再逐个补录角色与世界观
+  if (input.characterSeeds?.length) {
+    contentRepo.replaceCharacters(id, input.characterSeeds)
+  }
+  if (input.worldSeeds?.length) {
+    contentRepo.replaceWorld(id, input.worldSeeds)
+  }
 
   return {
     id,

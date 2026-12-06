@@ -36,6 +36,13 @@ interface AgentComposerProps {
   inputRef?: RefObject<HTMLDivElement>
   /** 两级 @ 引用候选：先选类型（章节/卷），再选具体条目 */
   referenceGroups: AgentReferenceGroup[]
+  /**
+   * @ 引用是否可用：全局向导没有作品可引用，
+   * 关闭时按钮置灰、手打 @ 也不弹候选（否则用户点了只会得到空列表）。
+   */
+  referencesEnabled?: boolean
+  /** 输入区占位文案：全局模式换成向导引导语 */
+  placeholder?: string
 }
 
 /** 引用弹层的两级状态：类型选择 -> 具体条目 */
@@ -125,7 +132,9 @@ export function AgentComposer({
   onSend,
   onStop,
   inputRef,
-  referenceGroups
+  referenceGroups,
+  referencesEnabled = true,
+  placeholder = "提问或输入'/'快捷命令"
 }: AgentComposerProps) {
   const localRef = useRef<HTMLDivElement>(null)
   const editorRef = inputRef ?? localRef
@@ -147,6 +156,12 @@ export function AgentComposer({
     const text = readContent(editor)
     lastSerialized.current = text
     onChange(text)
+
+    // 引用不可用时（全局向导）不解析 @，避免弹出空候选
+    if (!referencesEnabled) {
+      setMention(null)
+      return
+    }
 
     const before = readTextBeforeCaret(editor)
     const at = before.lastIndexOf('@')
@@ -387,8 +402,8 @@ export function AgentComposer({
           <Button
             variant="ghost"
             size="icon"
-            title="引用章节或卷"
-            disabled={disabled}
+            title={referencesEnabled ? '引用章节或卷' : '打开作品后可引用章节'}
+            disabled={disabled || !referencesEnabled}
             onClick={openReferences}
             className="h-6 w-6 rounded text-muted-foreground"
           >
@@ -414,7 +429,7 @@ export function AgentComposer({
           // plaintext-only 避免粘贴/回车引入富文本结构，chip 由我们手动插入
           contentEditable={disabled ? false : 'plaintext-only'}
           suppressContentEditableWarning
-          data-placeholder="提问或输入'/'快捷命令"
+          data-placeholder={placeholder}
           onInput={syncFromEditor}
           onKeyDown={handleKeyDown}
           onClick={(event) => {

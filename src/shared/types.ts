@@ -219,7 +219,10 @@ export type AgentStepStatus = 'running' | 'success' | 'failed' | 'skipped'
 /** 一次用户指令 = 一个任务；trust_scope 随任务结束失效，不跨任务生效 */
 export interface AgentTask {
   id: string
-  projectId: string
+  /** 任务所属域：全局任务不触碰作品数据 */
+  scope: ConversationScope
+  /** 项目任务所属作品；全局任务为 null */
+  projectId: string | null
   conversationId: string | null
   goal: string
   status: AgentTaskStatus
@@ -270,10 +273,18 @@ export interface AgentTarget {
   fingerprint?: string
 }
 
-/** 会话（阶段 3 建表，持久化逻辑在迭代 3 接入） */
+/**
+ * 会话域：project = 针对某部作品工作；global = 未打开作品时的「创作向导」。
+ * 全局会话不读任何作品数据、不注册业务工具，历史列表按域分开。
+ */
+export type ConversationScope = 'project' | 'global'
+
+/** 会话 */
 export interface Conversation {
   id: string
-  projectId: string
+  scope: ConversationScope
+  /** 项目会话所属作品；全局会话为 null（库内存空串，映射层转 null） */
+  projectId: string | null
   title: string
   createdAt: string
   updatedAt: string
@@ -318,4 +329,52 @@ export interface ConversationMessage {
   toolCalls: ConversationToolCall[] | null
   toolResults: ConversationToolResult[] | null
   createdAt: string
+}
+
+// ---------------- 全局向导：作品方案卡 ----------------
+
+/** 方案卡里的角色种子 */
+export interface ProposalCharacter {
+  name: string
+  /** 定位：主角 / 对手 / 关键配角 */
+  role: string
+  motivation: string
+  flaw: string
+  arc: string
+}
+
+/**
+ * 作品方案卡：全局向导在信息足够后产出的结构化建议。
+ * 只作为对话产出展示，落库确认仍由用户在「新建作品」表单里完成。
+ */
+export interface ProposalCard {
+  titleCandidates: string[]
+  genre: string[]
+  logline: string
+  /** 建议目标字数；0 表示未给出建议 */
+  targetWords: number
+  /** 建议文风名称（自由文本，不强制对应某条预设） */
+  styleName: string
+  /** 开篇钩子：一段场景示例 */
+  hook: string
+  characters: ProposalCharacter[]
+  worldRules: string[]
+}
+
+/** 全局模式唯一的工具名：产出方案卡（非写库工具） */
+export const PROPOSAL_TOOL_NAME = 'proposal.card'
+
+/**
+ * 角色种子：新建作品时随项目写入角色卡。
+ * 角色表只有 name + profile，定位/动机等字段由调用方拼进 profile 文本。
+ */
+export interface CharacterSeed {
+  name: string
+  profile: string
+}
+
+/** 世界观种子：新建作品时每条规则写入一个世界观分节 */
+export interface WorldSeed {
+  title: string
+  content: string
 }

@@ -89,6 +89,8 @@ export const IPC_CHANNELS = {
     conversations: 'agent:conversations',
     messages: 'agent:messages',
     task: 'agent:task',
+    /** 重命名会话：只改标题，不改动消息内容与排序 */
+    renameConversation: 'agent:conversation:rename',
     /** 归档会话：归档后从历史列表隐藏、不可继续查看 */
     archiveConversation: 'agent:conversation:archive',
     /** 已归档会话（跨项目，供设置页存储管理） */

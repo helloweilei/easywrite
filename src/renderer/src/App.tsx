@@ -4,6 +4,7 @@ import { Layout } from './app/Layout'
 import { useThemeStore } from './store/theme'
 import { useAppStore } from './store/app'
 import { ProjectHome } from './features/project/ProjectHome'
+import { ProjectFormHost } from './features/project/ProjectFormHost'
 import { SettingsView } from './features/settings/SettingsView'
 import { ChapterWorkspace } from './features/chapter/ChapterWorkspace'
 import { OutlineView } from './features/outline/OutlineView'
@@ -37,6 +38,8 @@ export default function App() {
         {inProject && view === 'outline' && <OutlineView />}
         {inProject && view === 'pipeline' && <PipelineView />}
       </Layout>
+      {/* 新建/编辑作品弹窗挂在根部：首页与右侧向导共用同一个弹窗 */}
+      <ProjectFormHost />
       {/* 轻提示浮层与主布局并列，使用 fixed 定位，不挤占任何内容空间 */}
       <Toaster />
     </>

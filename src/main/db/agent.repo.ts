@@ -6,7 +6,8 @@ import type {
   AgentToolCategory,
   AgentTask,
   AgentTaskStatus,
-  AgentTrustScope
+  AgentTrustScope,
+  ConversationScope
 } from '@shared/types'
 import { parseJSON, stringifyJSON } from '@shared/utils'
 
@@ -16,6 +17,7 @@ import { parseJSON, stringifyJSON } from '@shared/utils'
 interface AgentTaskRow {
   id: string
   project_id: string
+  scope: string
   conversation_id: string | null
   goal: string
   status: string
@@ -46,7 +48,9 @@ interface AgentStepRow {
 function toTask(row: AgentTaskRow): AgentTask {
   return {
     id: row.id,
-    projectId: row.project_id,
+    scope: row.scope as ConversationScope,
+    // 全局任务库里存空串，领域层统一用 null 表示「不属于任何作品」
+    projectId: row.project_id || null,
     conversationId: row.conversation_id,
     goal: row.goal,
     status: row.status as AgentTaskStatus,
@@ -84,14 +88,18 @@ function getTaskRow(taskId: string): AgentTaskRow {
 
 /** 新建任务：初始状态 running，mode 由协议层在首次调用模型后回写 */
 export function createTask(input: {
-  projectId: string
+  scope: ConversationScope
+  projectId?: string | null
   goal: string
   conversationId?: string | null
 }): AgentTask {
+  if (input.scope === 'project' && !input.projectId) throw new Error('项目任务缺少作品归属')
   const now = new Date().toISOString()
   const row: AgentTaskRow = {
     id: randomUUID(),
-    project_id: input.projectId,
+    // 全局任务没有作品，project_id 存空串以满足列的非空约束
+    project_id: input.scope === 'project' ? (input.projectId ?? '') : '',
+    scope: input.scope,
     conversation_id: input.conversationId ?? null,
     goal: input.goal,
     status: 'running',
@@ -107,8 +115,8 @@ export function createTask(input: {
   getDatabase()
     .prepare(
       `INSERT INTO agent_task
-       (id, project_id, conversation_id, goal, status, trust_scope, steps, mode, input_tokens, output_tokens, error, created_at, finished_at)
-       VALUES (@id, @project_id, @conversation_id, @goal, @status, @trust_scope, @steps, @mode, @input_tokens, @output_tokens, @error, @created_at, @finished_at)`
+       (id, project_id, scope, conversation_id, goal, status, trust_scope, steps, mode, input_tokens, output_tokens, error, created_at, finished_at)
+       VALUES (@id, @project_id, @scope, @conversation_id, @goal, @status, @trust_scope, @steps, @mode, @input_tokens, @output_tokens, @error, @created_at, @finished_at)`
     )
     .run(row)
   return toTask(row)
@@ -118,10 +126,14 @@ export function getTask(taskId: string): AgentTask {
   return toTask(getTaskRow(taskId))
 }
 
-/** 列出某项目的全部任务（按创建时间倒序，供面板回看） */
+/** 列出某项目的全部任务（按创建时间倒序，供面板回看）；全局任务不属于任何作品 */
 export function listTasks(projectId: string): AgentTask[] {
   const rows = getDatabase()
-    .prepare('SELECT * FROM agent_task WHERE project_id = ? ORDER BY created_at DESC')
+    .prepare(
+      `SELECT * FROM agent_task
+       WHERE scope = 'project' AND project_id = ?
+       ORDER BY created_at DESC`
+    )
     .all(projectId) as AgentTaskRow[]
   return rows.map(toTask)
 }

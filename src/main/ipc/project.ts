@@ -13,6 +13,13 @@ export function registerProjectHandlers(): void {
   handle(IPC_CHANNELS.project.create, createProjectSchema, (input) => {
     const project = projectRepo.createProject(input)
     broadcast(IPC_EVENTS.projectChanged)
+    // 方案卡种子写入后通知已打开的相关视图刷新（新建作品通常紧接着进入作品，属于兜底）
+    if (input.characterSeeds?.length) {
+      broadcast(IPC_EVENTS.charactersChanged, { projectId: project.id })
+    }
+    if (input.worldSeeds?.length) {
+      broadcast(IPC_EVENTS.worldChanged, { projectId: project.id })
+    }
     return project
   })
   handle(IPC_CHANNELS.project.update, updateProjectSchema, (input) => {

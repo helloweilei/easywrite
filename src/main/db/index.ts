@@ -4,6 +4,12 @@ import { join } from 'node:path'
 import { mkdirSync } from 'node:fs'
 import { countWords } from '@shared/utils'
 import { readChapterContent } from '../storage/chapters'
+import {
+  CHARACTER_NAMING_SKILL_DESCRIPTION,
+  CHARACTER_NAMING_SKILL_ID,
+  CHARACTER_NAMING_SKILL_NAME,
+  CHARACTER_NAMING_SKILL_PROMPT
+} from '../prompts/skill-presets'
 
 // 单例 SQLite 连接：数据库文件存放在用户数据目录，随安装包升级不丢失。
 let db: Database.Database | null = null
@@ -108,9 +114,11 @@ CREATE TABLE IF NOT EXISTS skill (
 );
 
 -- 会话：Agent 对话的容器（阶段 3）
+-- scope 区分「项目会话」与「全局创作向导」；全局会话没有作品，project_id 存空串（列保持 NOT NULL）
 CREATE TABLE IF NOT EXISTS conversation (
   id          TEXT PRIMARY KEY,
-  project_id  TEXT NOT NULL,
+  project_id  TEXT NOT NULL DEFAULT '',
+  scope       TEXT NOT NULL DEFAULT 'project',
   title       TEXT NOT NULL DEFAULT '新对话',
   created_at  TEXT NOT NULL,
   updated_at  TEXT NOT NULL,
@@ -135,7 +143,8 @@ CREATE INDEX IF NOT EXISTS idx_message_conversation
 -- 任务（一次用户指令 = 一个任务）
 CREATE TABLE IF NOT EXISTS agent_task (
   id              TEXT PRIMARY KEY,
-  project_id      TEXT NOT NULL,
+  project_id      TEXT NOT NULL DEFAULT '',
+  scope           TEXT NOT NULL DEFAULT 'project',
   conversation_id TEXT,
   goal            TEXT NOT NULL,
   status          TEXT NOT NULL,              -- pending/running/waiting_confirm/done/failed/cancelled
@@ -219,6 +228,7 @@ export function getDatabase(): Database.Database {
   // 先修正历史种子的非法 id，再补种，避免旧库出现两条重复的内置技巧
   migrateBuiltinSkillIds(db)
   db.exec(SEEDS)
+  seedCharacterNamingSkill(db)
   // 幂等迁移：CREATE TABLE IF NOT EXISTS 不会给已存在的表补列，旧库需手动补列
   ensureColumn(db, 'outline_node', 'chapter_id', 'TEXT')
   ensureColumn(db, 'agent_step', 'category', "TEXT NOT NULL DEFAULT 'read'")
@@ -231,9 +241,30 @@ export function getDatabase(): Database.Database {
   // 会话归档：归档后从历史列表隐藏，可在设置 → 存储管理中查看与彻底删除。
   // 索引必须放在补列之后创建，否则旧库（无 archived_at 列）会在执行 SCHEMA 时报错
   ensureColumn(db, 'conversation', 'archived_at', 'TEXT')
+  // 会话域：旧库的会话一律归为 project 域，全局会话（创作向导）由新版本写入
+  ensureColumn(db, 'conversation', 'scope', "TEXT NOT NULL DEFAULT 'project'")
+  ensureColumn(db, 'agent_task', 'scope', "TEXT NOT NULL DEFAULT 'project'")
   db.exec('CREATE INDEX IF NOT EXISTS idx_conversation_archived ON conversation (archived_at DESC)')
+  db.exec('CREATE INDEX IF NOT EXISTS idx_conversation_scope ON conversation (scope, updated_at DESC)')
   migrateChapterWordCount(db)
   return db
+}
+
+/**
+ * 补种「角色起名」技巧（后加的种子，老库的 SEEDS 里没有）。
+ * 用参数化插入而不是写进 SEEDS：文案里有大量中文标点与引号，走参数更安全。
+ */
+function seedCharacterNamingSkill(db: Database.Database): void {
+  db.prepare(
+    `INSERT OR IGNORE INTO skill (id, name, description, prompt, builtin, sort_order)
+     VALUES (?, ?, ?, ?, 1, ?)`
+  ).run(
+    CHARACTER_NAMING_SKILL_ID,
+    CHARACTER_NAMING_SKILL_NAME,
+    CHARACTER_NAMING_SKILL_DESCRIPTION,
+    CHARACTER_NAMING_SKILL_PROMPT,
+    6
+  )
 }
 
 /**

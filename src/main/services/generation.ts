@@ -21,6 +21,11 @@ import {
   composeGuidance
 } from '../prompts'
 import { acquireChapterWriteLock } from '../agent/write-lock'
+import { shouldApplyCharacterNaming } from '../prompts/auto-skills'
+import {
+  CHARACTER_NAMING_SKILL_ID,
+  CHARACTER_NAMING_SKILL_PROMPT
+} from '../prompts/skill-presets'
 import type { GenerationOptions } from '@shared/types'
 import type { ChatMessage } from '../llm/client'
 
@@ -42,8 +47,15 @@ function summarize(content: string): string {
  * 解析生成选项为系统提示附加段：项目文风 + 写作技巧列表。
  * 文风是项目属性（同一项目统一使用），从项目记录读取而非请求参数；
  * 预设/技巧被删除时静默降级（只跳过该片段），不让一次生成因此失败。
+ *
+ * context 用于「涉及角色时自动应用角色起名技巧」：本章上下文里有角色，
+ * 或标题/细纲/改写指令提到角色，就把内置技巧追加到技巧列表末尾（已手动选中则不重复）。
  */
-function resolveGuidance(projectId: string, options?: GenerationOptions): string {
+function resolveGuidance(
+  projectId: string,
+  options?: GenerationOptions,
+  context?: { hasCharacters?: boolean; hintText?: string }
+): string {
   try {
     const project = projectRepo.getProject(projectId)
     const stylePresetId = project.stylePresetId
@@ -52,16 +64,29 @@ function resolveGuidance(projectId: string, options?: GenerationOptions): string
       : undefined
     // 未显式指定技巧时回退项目默认（Agent 可通过 skill.apply 批量应用）
     const skillIds = options?.skillIds?.length ? options.skillIds : project.skillIds
-    const skillPrompts = skillIds.length
-      ? promptRepo
-          .listSkills()
-          .filter((s) => skillIds.includes(s.id))
-          .map((s) => s.prompt)
-      : []
+    const skills = promptRepo.listSkills()
+    const skillPrompts = skills.filter((s) => skillIds.includes(s.id)).map((s) => s.prompt)
+
+    if (
+      shouldApplyCharacterNaming(context?.hintText ?? '', { hasCharacters: context?.hasCharacters })
+    ) {
+      // 优先用数据库里的版本（内置技巧可编辑），读不到时回退内置文案
+      const loaded = skills.find((s) => s.id === CHARACTER_NAMING_SKILL_ID)?.prompt
+      const namingPrompt = (loaded || CHARACTER_NAMING_SKILL_PROMPT).trim()
+      if (namingPrompt && !skillPrompts.includes(namingPrompt)) {
+        skillPrompts.push(namingPrompt)
+      }
+    }
+
     return composeGuidance(stylePrompt, skillPrompts)
   } catch {
     return ''
   }
+}
+
+/** 生成上下文的角色提及文本：章节标题 + 细纲，用于判断是否涉及角色 */
+function characterHintText(ctx: { chapterTitle: string; chapterOutline: string }): string {
+  return `${ctx.chapterTitle}\n${ctx.chapterOutline}`
 }
 
 /**
@@ -125,7 +150,10 @@ export async function generateChapter(
   options?: GenerationOptions
 ): Promise<void> {
   const ctx = buildContext(projectId, chapterId, options?.context)
-  const guidance = resolveGuidance(projectId, options)
+  const guidance = resolveGuidance(projectId, options, {
+    hasCharacters: Boolean(ctx.characters),
+    hintText: characterHintText(ctx)
+  })
   await runStream(chapterId, buildChapterMessages(ctx, guidance), (full) => {
     chapterRepo.saveChapter({ id: chapterId, content: full, summary: summarize(full) })
   })
@@ -139,7 +167,10 @@ export async function continueChapter(
 ): Promise<void> {
   const chapter = chapterRepo.getChapter(chapterId)
   const ctx = buildContext(projectId, chapterId, options?.context)
-  const guidance = resolveGuidance(projectId, options)
+  const guidance = resolveGuidance(projectId, options, {
+    hasCharacters: Boolean(ctx.characters),
+    hintText: characterHintText(ctx)
+  })
   await runStream(chapterId, buildContinueMessages(ctx, chapter.content, guidance), (full) => {
     const content = chapter.content + full
     chapterRepo.saveChapter({ id: chapterId, content, summary: summarize(content) })
@@ -156,8 +187,12 @@ export async function rewriteChapter(
 ): Promise<void> {
   const chapter = chapterRepo.getChapter(chapterId)
   const ctx = buildContext(projectId, chapterId, options?.context)
-  const guidance = resolveGuidance(projectId, options)
-  // 以落库正文为基准规范化偏移，夹取越界值；空/纯空白选区回退为整章
+  const guidance = resolveGuidance(projectId, options, {
+    hasCharacters: Boolean(ctx.characters),
+    // 改写指令本身也可能要求「给这个新角色起个名」
+    hintText: `${characterHintText(ctx)}\n${instruction}`
+  })
+  // 以落库正文为基准偏移，夹取越界值；空/纯空白选区回退为整章
   const range = normalizeSelection(chapter.content, selectionRange)
 
   await runStream(
