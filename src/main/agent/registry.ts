@@ -60,11 +60,31 @@ export function isToolAvailable(tool: AgentTool<unknown>, scope: ConversationSco
   return (tool.availableIn ?? ['project']).includes(scope)
 }
 
-/** 按名字取工具；给出 scope 时，不在该域可用的工具视同不存在 */
-export function getTool(name: string, scope?: ConversationScope): AgentTool<unknown> | undefined {
+/** 工具筛选条件：Ask（只读）模式下只保留 risk === 'read' 的工具 */
+export interface ToolFilterOptions {
+  readOnly?: boolean
+}
+
+/** 工具在当前会话域 + 模式下是否可用：域不符或只读模式下非只读工具一律视同不存在 */
+export function isToolUsable(
+  tool: AgentTool<unknown>,
+  scope: ConversationScope,
+  options?: ToolFilterOptions
+): boolean {
+  if (!isToolAvailable(tool, scope)) return false
+  if (options?.readOnly && tool.risk !== 'read') return false
+  return true
+}
+
+/** 按名字取工具；给出 scope / 过滤条件时，不满足的工具视同不存在 */
+export function getTool(
+  name: string,
+  scope?: ConversationScope,
+  options?: ToolFilterOptions
+): AgentTool<unknown> | undefined {
   const tool = registry.get(name)
   if (!tool) return undefined
-  return scope && !isToolAvailable(tool, scope) ? undefined : tool
+  return scope && !isToolUsable(tool, scope, options) ? undefined : tool
 }
 
 export function listTools(): AgentTool<unknown>[] {
@@ -150,10 +170,16 @@ function unwrapField(field: z.ZodTypeAny): { inner: z.ZodTypeAny; optional: bool
   }
 }
 
-/** 生成发给模型的工具定义列表（原生 tool_calls 协议用），按会话域过滤 */
-export function buildToolDefinitions(scope: ConversationScope = 'project'): AgentToolDefinition[] {
+/**
+ * 生成发给模型的工具定义列表（原生 tool_calls 协议用），按会话域与模式过滤。
+ * readOnly 用于 Ask 模式：模型根本看不到写/删除工具，从协议层杜绝误改。
+ */
+export function buildToolDefinitions(
+  scope: ConversationScope = 'project',
+  options?: ToolFilterOptions
+): AgentToolDefinition[] {
   return listTools()
-    .filter((tool) => isToolAvailable(tool, scope))
+    .filter((tool) => isToolUsable(tool, scope, options))
     .map((tool) => ({
       type: 'function',
       function: {

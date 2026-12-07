@@ -6,6 +6,7 @@ import { ConfirmDialog } from '@renderer/components/ui/confirm-dialog'
 import { Pagination, PAGE_SIZE } from '@renderer/components/ui/pagination'
 import { EditableCard } from '@renderer/components/ui/editable-card'
 import { usePagination } from '@renderer/lib/use-pagination'
+import { useDraftStream } from '@renderer/lib/use-draft-stream'
 import { useAppStore } from '@renderer/store/app'
 import { unwrap } from '@renderer/lib/ipc'
 import { IPC_EVENTS } from '@shared/ipc-channels'
@@ -19,6 +20,8 @@ export function WorldView() {
   const [error, setError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<WorldSection | null>(null)
   const { page, pageCount, pageItems, setPage } = usePagination(sections)
+  // 扩写时的流式文本：按分节 id 累积，卡片内实时滚动显示
+  const { streams, clear } = useDraftStream('world')
 
   const load = useCallback(async () => {
     if (!projectId) return
@@ -76,12 +79,16 @@ export function WorldView() {
   /** AI 扩写：成功后内容经 worldChanged 事件刷新同步；异常就地提示 */
   const enhanceSection = async (id: string): Promise<boolean> => {
     setError(null)
+    // 清掉上一次可能残留的流式文本，避免新任务从旧内容后面接着写
+    clear(id)
     try {
       unwrap(await window.api.world.expand({ id }))
       return true
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
       return false
+    } finally {
+      clear(id)
     }
   }
 
@@ -114,6 +121,7 @@ export function WorldView() {
                 onSave={(title, content) => saveSection(section.id, title, content)}
                 onEnhance={() => enhanceSection(section.id)}
                 enhanceLabel="AI 扩写该设定"
+                streamText={streams[section.id]}
                 onDelete={() => setDeleting(section)}
               />
             ))}

@@ -32,23 +32,91 @@ export interface AgentModelTurn {
  */
 export const FINISH_TOOL_NAME = 'task.finish'
 
-/** finish 工具的 function calling 定义（native 模式追加进 tools 列表；不进业务工具注册表） */
+/**
+ * finish 工具的 function calling 定义（native 模式追加进 tools 列表；不进业务工具注册表）。
+ * answer 刻意只作为「收尾说明」：工具参数不会经过流式回调，把整段答复塞进参数会让界面
+ * 长时间空白后一次性弹出；答复写在正文里才能逐字显示。
+ */
 export function buildFinishToolDefinition(): AgentToolDefinition {
   return {
     type: 'function',
     function: {
       name: FINISH_TOOL_NAME,
       description:
-        '任务完成时调用此工具结束任务，给用户的最终答复放在 answer 参数中。只有调用它任务才会结束；不要在正文里重复答复内容。',
+        '任务完成时调用此工具结束任务。给用户的答复请直接写在回复正文中（会实时逐字展示），answer 只写一句简短收尾（如「以上是我的建议」）；不要把长篇答复放进 answer。',
       parameters: {
         type: 'object',
         properties: {
-          answer: { type: 'string', description: '给用户的完整最终答复（简体中文）' }
+          answer: { type: 'string', description: '一句话收尾说明（完整答复请写在正文里）' }
         },
         required: ['answer']
       }
     }
   }
+}
+
+/** 解码 JSON 字符串里的一个转义序列；不完整或非法时返回 null（等更多分片） */
+function decodeJsonEscape(text: string, index: number): { value: string; nextIndex: number } | null {
+  const char = text[index + 1]
+  if (char === undefined) return null
+  switch (char) {
+    case 'n':
+      return { value: '\n', nextIndex: index + 2 }
+    case 't':
+      return { value: '\t', nextIndex: index + 2 }
+    case 'r':
+      return { value: '\r', nextIndex: index + 2 }
+    case 'b':
+      return { value: '\b', nextIndex: index + 2 }
+    case 'f':
+      return { value: '\f', nextIndex: index + 2 }
+    case '"':
+    case '\\':
+    case '/':
+      return { value: char, nextIndex: index + 2 }
+    case 'u': {
+      const hex = text.slice(index + 2, index + 6)
+      if (hex.length < 4) return null
+      if (!/^[0-9a-fA-F]{4}$/.test(hex)) return { value: '', nextIndex: index + 2 }
+      return { value: String.fromCharCode(parseInt(hex, 16)), nextIndex: index + 6 }
+    }
+    default:
+      return { value: char, nextIndex: index + 2 }
+  }
+}
+
+/**
+ * 从（可能仍不完整的）ReAct JSON 输出中提取 "final" 字段已生成的部分。
+ * 降级模式靠它做到逐字显示：只有确认是最终答复（而不是工具调用 JSON）时才有值，
+ * 返回 null 表示当前无法判断，调用方应继续等待下一段增量。
+ */
+export function extractStreamedFinal(raw: string): string | null {
+  const text = raw.trimStart()
+  if (!text.startsWith('{')) return null
+  const matched = /"final"\s*:\s*"/.exec(text)
+  if (!matched) return null
+
+  // 先出现 "tool" 说明这是工具调用 JSON，即使参数里恰好带 final 也不能当正文播出去
+  const toolKey = /"tool"\s*:/.exec(text)
+  if (toolKey && toolKey.index < matched.index) return null
+
+  let index = matched.index + matched[0].length
+  let value = ''
+  while (index < text.length) {
+    const char = text[index]
+    if (char === '"') break
+    if (char === '\\') {
+      const decoded = decodeJsonEscape(text, index)
+      // 转义被分片截断：先不显示，等下一段再解
+      if (!decoded) break
+      value += decoded.value
+      index = decoded.nextIndex
+      continue
+    }
+    value += char
+    index += 1
+  }
+  return value
 }
 
 /**

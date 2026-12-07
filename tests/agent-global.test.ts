@@ -17,6 +17,8 @@ import {
 const PROJECT_ID = '11111111-1111-4111-8111-111111111111'
 /** 测试替身：模拟一个未声明可用域的业务工具（默认应只在项目域可见） */
 const PROJECT_ONLY_TOOL = 'test.project_only'
+/** 测试替身：写工具，用于验证 Ask 只读模式的过滤 */
+const WRITE_ONLY_TOOL = 'test.write_only'
 
 describe('agentSendSchema 会话域', () => {
   it('全局域不需要 projectId', () => {
@@ -77,6 +79,41 @@ describe('工具域隔离', () => {
       expect(isToolAvailable(tool, 'project')).toBe(true)
       expect(isToolAvailable(tool, 'global')).toBe(false)
     }
+  })
+})
+
+describe('Ask 只读模式', () => {
+  // 只读模式的关键契约：写/删除工具既不下发给模型，按名字也取不到（执行时必然失败）
+  registerTool({
+    name: WRITE_ONLY_TOOL,
+    description: '测试替身：写工具',
+    inputSchema: z.object({}),
+    risk: 'write',
+    category: 'write',
+    run: async () => null
+  })
+
+  it('只读模式只下发读工具', () => {
+    const names = buildToolDefinitions('project', { readOnly: true }).map(
+      (item) => item.function.name
+    )
+    expect(names).toContain(PROJECT_ONLY_TOOL)
+    expect(names).not.toContain(WRITE_ONLY_TOOL)
+    // 全局域的方案卡是 read，Ask 模式下仍然可用
+    expect(buildToolDefinitions('global', { readOnly: true })).toHaveLength(1)
+  })
+
+  it('只读模式下按名字也取不到写工具', () => {
+    expect(getTool(WRITE_ONLY_TOOL, 'project')).toBeDefined()
+    expect(getTool(WRITE_ONLY_TOOL, 'project', { readOnly: true })).toBeUndefined()
+    expect(getTool(PROJECT_ONLY_TOOL, 'project', { readOnly: true })).toBeDefined()
+  })
+
+  it('下发 mode 缺省为 craft，可显式 ask', () => {
+    expect(agentSendSchema.parse({ scope: 'global', goal: '聊聊这本书' }).mode).toBe('craft')
+    expect(agentSendSchema.parse({ scope: 'global', goal: '聊聊这本书', mode: 'ask' }).mode).toBe(
+      'ask'
+    )
   })
 })
 

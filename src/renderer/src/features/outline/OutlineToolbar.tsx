@@ -7,6 +7,8 @@ interface OutlineToolbarProps {
   /** 是否已有任意节点：决定生成按钮是「AI 生成」还是「重新生成」 */
   hasNodes: boolean
   generating: boolean
+  /** 已接收字数：生成期间显示，避免只有转圈没有任何进度感 */
+  generatingChars: number
   onAddRoot: () => void
   onAddVolume: () => void
   onAddChapter: () => void
@@ -18,6 +20,7 @@ export function OutlineToolbar({
   hasRoot,
   hasNodes,
   generating,
+  generatingChars,
   onAddRoot,
   onAddVolume,
   onAddChapter,
@@ -43,7 +46,8 @@ export function OutlineToolbar({
       <Button onClick={onGenerate} disabled={generating}>
         {generating ? (
           <>
-            <RefreshCw size={16} className="animate-spin" /> 生成中…
+            <RefreshCw size={16} className="animate-spin" />
+            生成中{generatingChars > 0 ? ` ${generatingChars} 字` : '…'}
           </>
         ) : hasNodes ? (
           <>

@@ -12,6 +12,8 @@ import {
   DialogTitle
 } from '@renderer/components/ui/dialog'
 import { cn } from '@renderer/lib/utils'
+import { useDraftStream } from '@renderer/lib/use-draft-stream'
+import { useAppStore } from '@renderer/store/app'
 
 type CreateMode = 'manual' | 'ai'
 
@@ -52,6 +54,10 @@ export function NewChapterDialog({
   const [mode, setMode] = useState<CreateMode>('manual')
   const [title, setTitle] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  // AI 规划细纲的实时字数：JSON 不便直接展示，用字数证明模型在持续产出
+  const projectId = useAppStore((s) => s.projectId)
+  const { streams, clear } = useDraftStream('chapterPlan')
+  const planChars = projectId ? (streams[projectId]?.length ?? 0) : 0
 
   // 每次关闭都复位，避免上次的标题/模式残留到下一次新建
   useEffect(() => {
@@ -66,12 +72,15 @@ export function NewChapterDialog({
   const handleSubmit = async () => {
     if (submitting) return
     setSubmitting(true)
+    if (isAi && projectId) clear(projectId)
     try {
       if (isAi) await onAiCreate(title.trim() || undefined)
       else await onManualCreate(title.trim())
       onOpenChange(false)
     } finally {
       setSubmitting(false)
+      // 完成后清空，避免下次打开看到上一次的残留字数
+      if (projectId) clear(projectId)
     }
   }
 
@@ -139,7 +148,15 @@ export function NewChapterDialog({
           </Button>
           <Button disabled={submitting} onClick={() => void handleSubmit()}>
             {isAi ? <Sparkles size={16} /> : <PenLine size={16} />}
-            {submitting ? (isAi ? '正在生成大纲…' : '创建中…') : isAi ? '开始创作' : '创建'}
+            {submitting
+              ? isAi
+                ? planChars > 0
+                  ? `正在生成大纲… ${planChars} 字`
+                  : '正在生成大纲…'
+                : '创建中…'
+              : isAi
+                ? '开始创作'
+                : '创建'}
           </Button>
         </DialogFooter>
       </DialogContent>

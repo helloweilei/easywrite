@@ -34,7 +34,7 @@ import type { Conversation } from '@shared/types'
 import { useAgentTabs, type AgentTab, type SessionItem } from './hooks/use-agent-tabs'
 import { AgentComposer } from './AgentComposer'
 import { GuideCard } from './GuideCard'
-import { MarkdownContent } from './MarkdownContent'
+import { MarkdownContent } from '@renderer/components/ui/markdown-content'
 import { ConfirmDiffCard } from './ConfirmDiffCard'
 import { ProposalCard } from './ProposalCard'
 import { ToolCallCard } from './ToolCallCard'
@@ -477,6 +477,7 @@ export function AgentPanel() {
     closeTab,
     startNewConversation,
     refreshHistory,
+    setMode,
     setDraft,
     send,
     retry,
@@ -580,9 +581,25 @@ export function AgentPanel() {
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const items = activeTab?.items ?? []
+  // 流式输出时每条增量都会刷新 items：只有用户本来就贴在底部才跟随滚动，
+  // 否则向上翻阅历史会被不断拉回底部
+  const stickToBottomRef = useRef(true)
   useEffect(() => {
+    if (!stickToBottomRef.current) return
     const el = scrollRef.current
     el?.scrollTo({ top: el.scrollHeight })
+  }, [items])
+
+  const handleScroll = (): void => {
+    const el = scrollRef.current
+    if (!el) return
+    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+  }
+
+  // 用户刚发出消息时必须跟到底部，否则上一轮的「翻阅历史」状态会挡住新回复
+  useEffect(() => {
+    const last = items[items.length - 1]
+    if (last?.kind === 'message' && last.role === 'user') stickToBottomRef.current = true
   }, [items])
 
   return (
@@ -690,7 +707,11 @@ export function AgentPanel() {
         ))}
       </div>
 
-      <div ref={scrollRef} className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 py-3">
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 py-3"
+      >
         {activeTab?.loading && (
           <div className="flex items-center gap-2 px-1 text-sm text-muted-foreground">
             <Loader2 size={14} className="animate-spin" />
@@ -764,6 +785,8 @@ export function AgentPanel() {
         placeholder={
           isGlobal ? '说说你想写的故事，或让我帮你起个点子' : "提问或输入'/'快捷命令"
         }
+        mode={activeTab?.mode ?? 'craft'}
+        onModeChange={setMode}
       />
 
       {/* 会话 tab 右键菜单：渲染侧实现，定位在鼠标处 */}

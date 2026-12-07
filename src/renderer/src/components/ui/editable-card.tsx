@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check, Loader2, Pencil, Trash2, Wand2, X } from 'lucide-react'
 import { Button } from './button'
 import { Input, Textarea } from './input'
@@ -17,6 +17,8 @@ interface EditableCardProps {
   onEnhance?: () => Promise<boolean>
   /** 扩写按钮的悬浮提示与无障碍标签 */
   enhanceLabel?: string
+  /** 扩写中的流式文本：非空时替代正文实时滚动展示，让等待过程可见 */
+  streamText?: string
 }
 
 /**
@@ -32,18 +34,26 @@ export function EditableCard({
   onSave,
   onDelete,
   onEnhance,
-  enhanceLabel = 'AI 扩写'
+  enhanceLabel = 'AI 扩写',
+  streamText
 }: EditableCardProps) {
   const [editing, setEditing] = useState(false)
   const [draftTitle, setDraftTitle] = useState(title)
   const [draftContent, setDraftContent] = useState(content)
   const [enhancing, setEnhancing] = useState(false)
+  const streamRef = useRef<HTMLDivElement>(null)
 
   // 外部数据变化（保存后、AI 扩写刷新等）时同步草稿，避免展示陈旧内容
   useEffect(() => {
     setDraftTitle(title)
     setDraftContent(content)
   }, [title, content])
+
+  // 流式文本持续追加时跟随滚动到底部，保证「正在写的那一句」始终可见
+  useEffect(() => {
+    const element = streamRef.current
+    if (element) element.scrollTop = element.scrollHeight
+  }, [streamText])
 
   const startEdit = () => {
     setDraftTitle(title)
@@ -131,6 +141,17 @@ export function EditableCard({
           placeholder={contentPlaceholder}
           className="mt-3 resize-none text-sm"
         />
+      ) : enhancing && streamText ? (
+        // 扩写进行中：实时滚动展示模型输出，末尾用光标暗示仍在生成
+        <div className="mt-2">
+          <div ref={streamRef} className="max-h-72 overflow-y-auto">
+            <p className="whitespace-pre-wrap text-sm leading-6 text-muted-foreground">
+              {streamText}
+              <span className="ml-0.5 inline-block h-4 w-[2px] animate-pulse bg-primary align-middle" />
+            </p>
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">AI 正在扩写…</p>
+        </div>
       ) : (
         <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-muted-foreground">
           {content || '暂无内容，点击「编辑」补充'}

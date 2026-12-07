@@ -367,7 +367,9 @@ export const agentSendSchema = z
     projectId: projectIdSchema.optional(),
     conversationId: z.string().uuid().optional(),
     goal: z.string().trim().min(1, '请先输入你的需求').max(4000),
-    targets: z.array(agentTargetSchema).optional()
+    targets: z.array(agentTargetSchema).optional(),
+    /** 运行模式：ask 为只读问答，主进程不会注册任何读写/删除工具；缺省 craft */
+    mode: z.enum(['craft', 'ask']).default('craft')
   })
   .superRefine((value, ctx) => {
     if (value.scope === 'project' && !value.projectId) {

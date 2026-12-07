@@ -14,7 +14,7 @@ interface OutlineNodeActionsProps {
 
 /**
  * 节点底部的联动操作：章节节点可创建/前往正文，非叶子节点可新增下级。
- * 只读态才展示，编辑态隐藏以免误触。
+ * 标题与正文的编辑集中在弹窗内，卡片上始终展示这些操作。
  */
 export function OutlineNodeActions({
   node,

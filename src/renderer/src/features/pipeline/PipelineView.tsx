@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Sparkles, Square, X } from 'lucide-react'
 import { Button } from '@renderer/components/ui/button'
 import { Textarea } from '@renderer/components/ui/input'
@@ -7,6 +7,7 @@ import { ConfirmDialog } from '@renderer/components/ui/confirm-dialog'
 import { GenerationSettings } from '@renderer/features/chapter/GenerationSettings'
 import { useAppStore } from '@renderer/store/app'
 import { unwrap } from '@renderer/lib/ipc'
+import { useDraftStream } from '@renderer/lib/use-draft-stream'
 import { cn } from '@renderer/lib/utils'
 import { IPC_EVENTS } from '@shared/ipc-channels'
 import type { PipelineProgress, Skill } from '@shared/types'
@@ -58,10 +59,21 @@ export function PipelineView() {
   const [progress, setProgress] = useState<PipelineProgress | null>(null)
   const [running, setRunning] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // 前三个阶段（世界观/角色/大纲）的实时文本：只展示末尾一段，表示模型正在写什么
+  const { streams, clear } = useDraftStream('pipeline')
+  const stageRef = useRef<string | null>(null)
+  const rawDraft = projectId ? (streams[projectId] ?? '') : ''
+  const draftTail = rawDraft.slice(-600)
 
   useEffect(() => {
     const offProgress = window.api.events.on(IPC_EVENTS.pipelineProgress, (payload) => {
-      setProgress(payload as PipelineProgress)
+      const next = payload as PipelineProgress
+      // 阶段切换时清空上一阶段的增量，避免把世界观的内容接到角色阶段上
+      if (stageRef.current !== next.stage) {
+        stageRef.current = next.stage
+        clear()
+      }
+      setProgress(next)
       setRunning(true)
     })
     const offDone = window.api.events.on(IPC_EVENTS.pipelineDone, () => setRunning(false))
@@ -74,7 +86,7 @@ export function PipelineView() {
       offDone()
       offError()
     }
-  }, [])
+  }, [clear])
 
   // 已选技巧需要展示名称，因此此处独立加载技巧列表并在变更时刷新
   useEffect(() => {
@@ -103,6 +115,9 @@ export function PipelineView() {
     setConfirmOpen(false)
     setError(null)
     setProgress(null)
+    // 新一轮托管从干净状态开始，避免上一次的流式残留
+    stageRef.current = null
+    clear()
     try {
       unwrap(
         await window.api.pipeline.run({
@@ -244,6 +259,12 @@ export function PipelineView() {
             />
           </div>
           <p className="mt-3 text-sm text-muted-foreground">{progress.message}</p>
+          {/* 实时输出末尾：让用户看到模型确实在写，而不是卡住 */}
+          {draftTail && progress.stage !== 'done' && (
+            <pre className="mt-3 max-h-32 overflow-hidden whitespace-pre-wrap break-all rounded-md bg-muted p-2 text-[11px] leading-5 text-muted-foreground">
+              {draftTail}
+            </pre>
+          )}
         </div>
       )}
 

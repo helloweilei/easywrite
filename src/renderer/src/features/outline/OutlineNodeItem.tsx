@@ -1,13 +1,17 @@
-import { useEffect, useState } from 'react'
-import { Check, ChevronDown, ChevronRight, ChevronUp, Pencil, Trash2, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ChevronDown, ChevronRight, ChevronUp, Pencil, Trash2 } from 'lucide-react'
 import { Button } from '@renderer/components/ui/button'
-import { Input, Textarea } from '@renderer/components/ui/input'
+import { MarkdownContent } from '@renderer/components/ui/markdown-content'
 import { cn } from '@renderer/lib/utils'
 import type { TreeNode } from '@shared/outline-tree'
 import type { OutlineNode, OutlineNodeType } from '@shared/types'
-import { OUTLINE_CHILD_TYPE, OUTLINE_TYPE_META } from './outline-meta'
 import { formatOutlineTitle } from '@shared/outline-title'
+import { OUTLINE_CHILD_TYPE, OUTLINE_TYPE_META } from './outline-meta'
 import { OutlineNodeActions } from './OutlineNodeActions'
+import { OutlineNodeEditDialog } from './OutlineNodeEditDialog'
+
+/** 折叠时正文预览的最大高度（px）：约 3 行（0.875rem 字号 × 1.7 行高） */
+const COLLAPSED_CONTENT_HEIGHT = 72
 
 interface OutlineNodeItemProps {
   tree: TreeNode
@@ -23,7 +27,8 @@ interface OutlineNodeItemProps {
   onDragOver: () => void
   onDragLeave: () => void
   onDrop: () => void
-  onSave: (id: string, title: string, content: string) => Promise<void>
+  /** 保存成功返回 true；失败时编辑弹窗保持打开 */
+  onSave: (id: string, title: string, content: string) => Promise<boolean>
   onRemove: (node: OutlineNode) => void
   onAddChild: (parent: OutlineNode, childType: OutlineNodeType) => void
   onMoveSibling: (node: OutlineNode, direction: -1 | 1) => void
@@ -32,18 +37,9 @@ interface OutlineNodeItemProps {
   children: React.ReactNode
 }
 
-/** 不同层级的正文占位提示：按类型给出该写什么，避免用户面对空白无从下手 */
-function contentPlaceholder(type: OutlineNode['type']): string {
-  if (type === 'beat') return '本条细纲：事件 / 冲突 / 钩子…'
-  if (type === 'chapter') {
-    return '本章细纲：核心事件、冲突、转折、结尾钩子…（也可以留空，用子细纲逐条描述）'
-  }
-  return '总纲 / 卷概述…'
-}
-
 /**
- * 大纲树节点卡片：默认只读、显式「编辑」；整行可拖拽排序或换父。
- * 子节点由父级以 children 传入，保持单向数据流与递归可控。
+ * 大纲树节点卡片：卡片内只做约 3 行的富文本预览，超长时可在卡片右下角展开/收起；
+ * 标题与正文的编辑集中在独立弹窗，避免长文把树结构撑高。整张卡片可拖拽排序或换父。
  */
 export function OutlineNodeItem({
   tree,
@@ -67,15 +63,25 @@ export function OutlineNodeItem({
   children
 }: OutlineNodeItemProps) {
   const { node } = tree
-  const [editing, setEditing] = useState(false)
-  const [draftTitle, setDraftTitle] = useState(node.title)
-  const [draftContent, setDraftContent] = useState(node.content)
+  const [editOpen, setEditOpen] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+  const [contentOverflows, setContentOverflows] = useState(false)
+  const contentRef = useRef<HTMLDivElement>(null)
 
-  // 外部数据变化（拖拽重排、AI 重新生成、保存回填）时同步草稿
+  // 只有内容确实超出折叠高度时才给「展开」按钮，短正文保持卡片紧凑；
+  // 监听尺寸变化，卷/章层级缩进与窗口宽度都会改变换行行数。
   useEffect(() => {
-    setDraftTitle(node.title)
-    setDraftContent(node.content)
-  }, [node.title, node.content])
+    const element = contentRef.current
+    if (!element) {
+      setContentOverflows(false)
+      return
+    }
+    const measure = () => setContentOverflows(element.scrollHeight > COLLAPSED_CONTENT_HEIGHT + 1)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [node.content])
 
   const meta = OUTLINE_TYPE_META[node.type]
   const Icon = meta.icon
@@ -83,23 +89,10 @@ export function OutlineNodeItem({
   const hasChildren = tree.children.length > 0
   const title = formatOutlineTitle(node, ordinal)
 
-  const startEdit = () => {
-    setDraftTitle(node.title)
-    setDraftContent(node.content)
-    setEditing(true)
-  }
-
-  const save = async () => {
-    const trimmedTitle = draftTitle.trim()
-    if (!trimmedTitle) return
-    await onSave(node.id, trimmedTitle, draftContent)
-    setEditing(false)
-  }
-
   return (
     <li className="select-none">
       <div
-        draggable={!editing}
+        draggable
         onDragStart={(event) => {
           event.dataTransfer.effectAllowed = 'move'
           event.dataTransfer.setData('text/plain', node.id)
@@ -135,21 +128,12 @@ export function OutlineNodeItem({
             <span className="w-4 shrink-0" />
           )}
           <Icon size={15} className="shrink-0 text-muted-foreground" />
-          {editing ? (
-            <Input
-              value={draftTitle}
-              onChange={(event) => setDraftTitle(event.target.value)}
-              className="h-8 font-medium"
-              autoFocus
-            />
-          ) : (
-            <span className="min-w-0 flex-1 truncate font-medium">
-              {title.text}
-              {title.hint && (
-                <span className="ml-2 text-xs font-normal text-muted-foreground">{title.hint}</span>
-              )}
-            </span>
-          )}
+          <span className="min-w-0 flex-1 truncate font-medium" title={title.text}>
+            {title.text}
+            {title.hint && (
+              <span className="ml-2 text-xs font-normal text-muted-foreground">{title.hint}</span>
+            )}
+          </span>
 
           <div className="ml-auto flex shrink-0 items-center gap-1">
             <Button
@@ -168,65 +152,68 @@ export function OutlineNodeItem({
             >
               <ChevronDown size={16} />
             </Button>
-            {editing ? (
-              <>
-                <Button variant="ghost" size="icon" title="取消" onClick={() => setEditing(false)}>
-                  <X size={16} />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  title="保存"
-                  disabled={!draftTitle.trim()}
-                  onClick={() => void save()}
-                >
-                  <Check size={16} className="text-success" />
-                </Button>
-              </>
-            ) : (
-              <>
-                <Button variant="ghost" size="icon" title="编辑" onClick={startEdit}>
-                  <Pencil size={16} />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  title="删除（含全部子节点）"
-                  onClick={() => onRemove(node)}
-                >
-                  <Trash2 size={16} className="text-destructive" />
-                </Button>
-              </>
-            )}
+            <Button
+              variant="ghost"
+              size="icon"
+              title="编辑标题与正文"
+              onClick={() => setEditOpen(true)}
+            >
+              <Pencil size={16} />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              title="删除（含全部子节点）"
+              onClick={() => onRemove(node)}
+            >
+              <Trash2 size={16} className="text-destructive" />
+            </Button>
           </div>
         </div>
 
-        {editing ? (
-          <Textarea
-            value={draftContent}
-            onChange={(event) => setDraftContent(event.target.value)}
-            rows={3}
-            placeholder={contentPlaceholder(node.type)}
-            className="mt-3 resize-none text-sm"
-          />
-        ) : (
-          node.content && (
-            <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-muted-foreground">
-              {node.content}
-            </p>
-          )
+        {node.content && (
+          <div className="mt-2">
+            <div
+              ref={contentRef}
+              className="relative overflow-hidden"
+              // 折叠时裁到约 3 行，展开时高度自适应；展开与否只影响展示，不改数据
+              style={expanded ? undefined : { maxHeight: COLLAPSED_CONTENT_HEIGHT }}
+            >
+              <MarkdownContent content={node.content} />
+              {!expanded && contentOverflows && (
+                <span className="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-card to-transparent" />
+              )}
+            </div>
+            {contentOverflows && (
+              <div className="mt-1 flex justify-end">
+                <button
+                  type="button"
+                  title={expanded ? '收起正文预览' : '展开全部正文'}
+                  className="text-xs text-muted-foreground transition-colors hover:text-foreground"
+                  onClick={() => setExpanded((previous) => !previous)}
+                >
+                  {expanded ? '收起' : '展开'}
+                </button>
+              </div>
+            )}
+          </div>
         )}
 
-        {!editing && (
-          <OutlineNodeActions
-            node={node}
-            childType={childType}
-            onCreateChapter={() => onCreateChapter(node.id)}
-            onOpenChapter={onOpenChapter}
-            onAddChild={onAddChild}
-          />
-        )}
+        <OutlineNodeActions
+          node={node}
+          childType={childType}
+          onCreateChapter={() => onCreateChapter(node.id)}
+          onOpenChapter={onOpenChapter}
+          onAddChild={onAddChild}
+        />
       </div>
+
+      <OutlineNodeEditDialog
+        open={editOpen}
+        node={node}
+        onOpenChange={setEditOpen}
+        onSave={onSave}
+      />
 
       {hasChildren && !collapsed && <ul className="mt-2 flex flex-col gap-2">{children}</ul>}
     </li>

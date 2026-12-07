@@ -208,6 +208,13 @@ export type AgentTrustScope = 'none' | 'write'
 /** 工具风险分级：决定执行前是否需要确认 */
 export type AgentToolRisk = 'read' | 'write' | 'delete'
 
+/**
+ * Agent 运行模式：
+ * - craft：可以读写作品（写操作仍需确认）；
+ * - ask：只回答与检索，**禁止任何修改操作**（主进程只注册只读工具）。
+ */
+export type AgentMode = 'craft' | 'ask'
+
 /** 工具业务分类：供步骤卡片打标签展示（读/写/配置/删除） */
 export type AgentToolCategory = 'read' | 'write' | 'config' | 'delete'
 
@@ -363,6 +370,21 @@ export interface ProposalCard {
 
 /** 全局模式唯一的工具名：产出方案卡（非写库工具） */
 export const PROPOSAL_TOOL_NAME = 'proposal.card'
+
+/**
+ * 草稿流式来源：同一条 draft:delta 通道上，不同任务的增量靠 scope 区分归属。
+ * - world / character：单条设定扩写，targetId 为条目 id；
+ * - outline / chapterPlan：整段 JSON 生成，targetId 为项目 id（界面只显示进度字数）；
+ * - pipeline：一键托管的前几个阶段，targetId 为项目 id。
+ */
+export type DraftScope = 'world' | 'character' | 'outline' | 'chapterPlan' | 'pipeline'
+
+/** 草稿流式增量事件的载荷 */
+export interface DraftDeltaPayload {
+  scope: DraftScope
+  targetId: string
+  delta: string
+}
 
 /**
  * 角色种子：新建作品时随项目写入角色卡。

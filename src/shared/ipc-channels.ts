@@ -121,6 +121,8 @@ export const IPC_EVENTS = {
   pipelineProgress: 'pipeline:progress',
   pipelineDone: 'pipeline:done',
   pipelineError: 'pipeline:error',
+  /** 草稿流式增量：扩写 / 大纲 / 章节规划等「整段生成」任务的实时文本（scope 区分来源） */
+  draftDelta: 'draft:delta',
   agentDelta: 'agent:delta',
   agentStep: 'agent:step',
   agentTask: 'agent:task',

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { IPC_EVENTS } from '@shared/ipc-channels'
 import { buildTree, type TreeNode } from '@shared/outline-tree'
 import { unwrap } from '@renderer/lib/ipc'
+import { useDraftStream } from '@renderer/lib/use-draft-stream'
 import { useAppStore } from '@renderer/store/app'
 import type { OutlineNode, OutlineNodeType } from '@shared/types'
 import { defaultNodeTitle } from '@shared/outline-title'
@@ -13,6 +14,8 @@ export interface OutlineEditor {
   rootNode: OutlineNode | null
   error: string | null
   generating: boolean
+  /** AI 生成大纲时已接收的字数：用来在按钮上显示进度，避免只有转圈 */
+  generatingChars: number
   /** 待删除节点（驱动确认弹窗） */
   deleting: OutlineNode | null
   setDeleting: (node: OutlineNode | null) => void
@@ -30,7 +33,8 @@ export interface OutlineEditor {
   addVolume: () => void
   addChapter: () => void
   addChild: (parent: OutlineNode, childType: OutlineNodeType) => void
-  saveNode: (id: string, title: string, content: string) => Promise<void>
+  /** 保存节点标题与正文；成功返回 true，供弹窗决定是否关闭 */
+  saveNode: (id: string, title: string, content: string) => Promise<boolean>
   moveSibling: (node: OutlineNode, direction: -1 | 1) => void
   createChapterFromNode: (nodeId: string) => void
   /** 跳转到已关联的章节正文（创作页） */
@@ -52,6 +56,9 @@ export function useOutlineEditor(): OutlineEditor {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [dropTargetId, setDropTargetId] = useState<string | null>(null)
+  // 大纲是 JSON 输出，不能直接渲染原文；用「已接收字数」证明模型在持续产出
+  const { streams, clear } = useDraftStream('outline')
+  const generatingChars = projectId ? (streams[projectId]?.length ?? 0) : 0
 
   const tree = useMemo(() => buildTree(nodes), [nodes])
   const rootNode = nodes.find((node) => node.type === 'root') ?? null
@@ -81,12 +88,14 @@ export function useOutlineEditor(): OutlineEditor {
     if (!projectId) return
     setGenerating(true)
     setError(null)
+    clear(projectId)
     try {
       unwrap(await window.api.outline.generate(projectId))
     } catch (cause) {
       reportError(cause)
     } finally {
       setGenerating(false)
+      clear(projectId)
     }
   }
 
@@ -107,12 +116,15 @@ export function useOutlineEditor(): OutlineEditor {
   const addChild = (parent: OutlineNode, childType: OutlineNodeType) =>
     void createNode(defaultNodeTitle(childType), parent.id, childType)
 
-  const saveNode = async (id: string, title: string, content: string) => {
+  const saveNode = async (id: string, title: string, content: string): Promise<boolean> => {
+    setError(null)
     try {
       const updated = unwrap(await window.api.outline.save({ id, title, content }))
       setNodes((previous) => previous.map((node) => (node.id === id ? updated : node)))
+      return true
     } catch (cause) {
       reportError(cause)
+      return false
     }
   }
 
@@ -201,6 +213,7 @@ export function useOutlineEditor(): OutlineEditor {
     rootNode,
     error,
     generating,
+    generatingChars,
     deleting,
     setDeleting,
     confirmRemove,

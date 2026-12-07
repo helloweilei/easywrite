@@ -3,10 +3,19 @@ import { getActiveModel } from '../db/model.repo'
 import * as projectRepo from '../db/project.repo'
 import * as contentRepo from '../db/content.repo'
 import { buildWorldExpandMessages, buildCharacterExpandMessages } from '../prompts'
+import { broadcast } from '../utils/events'
+import { IPC_EVENTS } from '@shared/ipc-channels'
+import type { DraftScope } from '@shared/types'
 import type { Character, WorldSection } from '@shared/types'
 
-// 扩写走非流式等待式调用（onDelta 不转发）：单条设定体量小，
-// 交互上“点击 -> 稍候 -> 整条替换”比流式局部替换更符合卡片式编辑的心智模型
+/**
+ * 扩写是「整段替换」语义：流式增量只用于进度展示（卡片里实时滚动显示），
+ * 最终仍以完整文本一次性落库，避免半截内容写进数据库。
+ */
+function broadcastDraftDelta(scope: DraftScope, targetId: string, delta: string): void {
+  if (!delta) return
+  broadcast(IPC_EVENTS.draftDelta, { scope, targetId, delta })
+}
 
 /**
  * AI 扩写单条世界观设定：基于项目简介与其他分节上下文就地深化，
@@ -34,7 +43,8 @@ export async function expandWorldSection(
       title: section.title,
       content: section.content,
       instruction
-    })
+    }),
+    onDelta: (delta) => broadcastDraftDelta('world', sectionId, delta)
   })
 
   const expanded = text.trim()
@@ -70,7 +80,8 @@ export async function expandCharacter(
       name: character.name,
       profile: character.profile,
       instruction
-    })
+    }),
+    onDelta: (delta) => broadcastDraftDelta('character', characterId, delta)
   })
 
   const expanded = text.trim()

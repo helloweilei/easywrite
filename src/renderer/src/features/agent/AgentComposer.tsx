@@ -3,6 +3,7 @@ import {
   ArrowUp,
   AtSign,
   BookOpen,
+  Check,
   ChevronDown,
   ChevronLeft,
   FileText,
@@ -11,7 +12,14 @@ import {
 } from 'lucide-react'
 import { ResizeHandle } from '@renderer/components/layout/ResizeHandle'
 import { Button } from '@renderer/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger
+} from '@renderer/components/ui/dropdown-menu'
 import { cn } from '@renderer/lib/utils'
+import type { AgentMode } from '@shared/types'
 import {
   splitAgentReferenceText,
   type AgentReference,
@@ -43,7 +51,16 @@ interface AgentComposerProps {
   referencesEnabled?: boolean
   /** 输入区占位文案：全局模式换成向导引导语 */
   placeholder?: string
+  /** 运行模式：craft 可修改作品；ask 只读问答，禁止任何修改 */
+  mode: AgentMode
+  onModeChange: (mode: AgentMode) => void
 }
+
+/** 模式菜单项：Ask 为只读问答，主进程不会注册任何写/删除工具 */
+const MODE_OPTIONS: { value: AgentMode; label: string; hint: string }[] = [
+  { value: 'craft', label: 'Craft', hint: '可读写作品，修改前需确认' },
+  { value: 'ask', label: 'Ask', hint: '只回答与检索，不修改任何内容' }
+]
 
 /** 引用弹层的两级状态：类型选择 -> 具体条目 */
 interface MentionState {
@@ -134,7 +151,9 @@ export function AgentComposer({
   inputRef,
   referenceGroups,
   referencesEnabled = true,
-  placeholder = "提问或输入'/'快捷命令"
+  placeholder = "提问或输入'/'快捷命令",
+  mode,
+  onModeChange
 }: AgentComposerProps) {
   const localRef = useRef<HTMLDivElement>(null)
   const editorRef = inputRef ?? localRef
@@ -446,16 +465,35 @@ export function AgentComposer({
           )}
         />
 
-        {/* 底部工具条：模式与技巧为占位 UI，功能后续扩展 */}
+        {/* 底部工具条：模式选择（Craft 可写 / Ask 只读），技巧入口仍为占位 */}
         <div className="flex items-center gap-0.5 px-1.5 pb-1 text-xs text-muted-foreground">
-          <Button
-            variant="ghost"
-            size="sm"
-            title="模式选择（即将支持）"
-            className="h-6 gap-0.5 px-1 text-xs font-normal text-muted-foreground"
-          >
-            Craft <ChevronDown size={11} />
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                title={
+                  mode === 'ask' ? 'Ask：只回答与检索，不修改任何内容' : 'Craft：可读写作品，修改前需确认'
+                }
+                className="h-6 gap-0.5 px-1 text-xs font-normal text-muted-foreground"
+              >
+                {mode === 'ask' ? 'Ask' : 'Craft'} <ChevronDown size={11} />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" side="top" className="w-56">
+              {MODE_OPTIONS.map((option) => (
+                <DropdownMenuItem key={option.value} onSelect={() => onModeChange(option.value)}>
+                  <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+                    {mode === option.value && <Check size={14} />}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-xs font-medium">{option.label}</span>
+                    <span className="block text-[11px] text-muted-foreground">{option.hint}</span>
+                  </span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button
             variant="ghost"
             size="sm"

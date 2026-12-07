@@ -31,6 +31,7 @@ import {
   tryParseJsonToolCall,
   tryParseXmlToolCalls,
   stripProtocolMarkup,
+  extractStreamedFinal,
   type AgentModelTurn,
   type ParsedToolCall
 } from './protocol'
@@ -39,6 +40,7 @@ import { PROPOSAL_TOOL_NAME } from '@shared/types'
 import { buildHistoryMessages, HISTORY_MESSAGE_LIMIT } from './history'
 import type {
   AgentConfirmDecision,
+  AgentMode,
   AgentTarget,
   AgentTrustScope,
   ConversationScope
@@ -103,6 +105,7 @@ function emitTask(
 /**
  * 任务入参：会话可选（缺省时新建），targets 可选（渲染层已解析时直接使用）。
  * 全局域没有作品归属，projectId 缺省即视为全局向导任务。
+ * mode 为 ask 时进入只读问答：不注册任何写/删除工具，并在提示词里明确禁止修改。
  */
 export interface AgentRunInput {
   scope: ConversationScope
@@ -110,7 +113,19 @@ export interface AgentRunInput {
   goal: string
   conversationId?: string
   targets?: AgentTarget[]
+  mode?: AgentMode
 }
+
+/**
+ * Ask（只读）模式约束。
+ * 协议层已经过滤掉写工具，这段提示用于避免模型在正文里假装「已修改/已保存」，
+ * 并引导它给出可执行的改法，让用户切回 Craft 再执行。
+ */
+const ASK_MODE_GUARD = [
+  '【只读模式 · Ask】本轮你只能阅读与回答，禁止任何修改操作：',
+  '- 可用工具里没有任何写入或删除工具，不要尝试调用，也不要声称已经修改、保存或删除了内容；',
+  '- 用户要求改写、调整结构或落库时，给出具体的修改建议或示例片段，并提示切回 Craft 模式执行。'
+].join('\n')
 
 /**
  * 组装解析 @ 引用所需的书籍快照。
@@ -157,6 +172,8 @@ function resolveTargets(
  */
 export async function runAgentTask(input: AgentRunInput): Promise<void> {
   const { goal, scope } = input
+  // Ask 模式：只读问答，工具清单里不会出现写/删除工具
+  const readOnly = input.mode === 'ask'
   const projectId = scope === 'project' ? (input.projectId ?? null) : null
   if (scope === 'project' && !projectId) throw new Error('项目会话缺少作品归属')
 
@@ -203,22 +220,25 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
     })
   }
 
-  // 全局域只注册方案卡工具：没有作品可读，@ 引用也无从解析
-  const tools = buildToolDefinitions(scope)
+  // 全局域只注册方案卡工具：没有作品可读，@ 引用也无从解析；
+  // Ask 模式再按 readOnly 过滤，写/删除工具连协议定义都不会下发给模型
+  const tools = buildToolDefinitions(scope, { readOnly })
   // finish 工具只出现在 native 模式的 tools 参数里（react 模式用 {"final":...} 显式结束，无需它）
   const toolsWithFinish = [...tools, buildFinishToolDefinition()]
   const { lines: targetLines } =
     scope === 'project' && projectId
       ? resolveTargets(projectId, goal, input.targets)
       : { lines: [] }
+  const systemPrompt =
+    scope === 'global' || !projectId
+      ? buildGlobalWizardPrompt()
+      : // 任务涉及角色（点名角色、人设/起名类需求）时自动追加「角色起名」技巧
+        appendAutoNamingGuidance(buildAgentSystemPrompt(projectId, targetLines), projectId, goal)
   const messages: AgentMessage[] = [
     {
       role: 'system',
-      content:
-        scope === 'global' || !projectId
-          ? buildGlobalWizardPrompt()
-          : // 任务涉及角色（点名角色、人设/起名类需求）时自动追加「角色起名」技巧
-            appendAutoNamingGuidance(buildAgentSystemPrompt(projectId, targetLines), projectId, goal)
+      // Ask 模式在系统提示里再讲一遍约束：工具清单已经过滤，这里防止模型「口头修改」
+      content: readOnly ? `${systemPrompt}\n\n${ASK_MODE_GUARD}` : systemPrompt
     },
     // 上下文顺序：系统提示 -> 历史轮次 -> 本轮输入
     ...historyMessages,
@@ -256,20 +276,38 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
       let streamed = ''
       let broadcastLength = 0
       let leakSuppressed = false
+      // react 降级模式：原始输出是 JSON 协议，只有 "final" 字段的文本可以逐字展示
+      let reactRaw = ''
+      let reactBroadcastLength = 0
       const onDelta = (delta: string): void => {
-        if (mode !== 'native' || leakSuppressed) return
-        streamed += delta
-        if (looksLikeToolCallLeak(streamed)) {
-          leakSuppressed = true
+        if (leakSuppressed) return
+        if (mode === 'native') {
+          streamed += delta
+          if (looksLikeToolCallLeak(streamed)) {
+            leakSuppressed = true
+            return
+          }
+          const safeEnd = Math.max(0, streamed.length - STREAM_TAIL_HOLD)
+          if (safeEnd > broadcastLength) {
+            broadcast(IPC_EVENTS.agentDelta, {
+              taskId: task.id,
+              delta: streamed.slice(broadcastLength, safeEnd)
+            })
+            broadcastLength = safeEnd
+          }
           return
         }
-        const safeEnd = Math.max(0, streamed.length - STREAM_TAIL_HOLD)
-        if (safeEnd > broadcastLength) {
+        // react：先确认是 {"final": ...} 的答复正文，再逐字广播；工具调用 JSON 一律不显示
+        reactRaw += delta
+        const partial = extractStreamedFinal(reactRaw)
+        if (partial === null) return
+        const safeEnd = Math.max(0, partial.length - STREAM_TAIL_HOLD)
+        if (safeEnd > reactBroadcastLength) {
           broadcast(IPC_EVENTS.agentDelta, {
             taskId: task.id,
-            delta: streamed.slice(broadcastLength, safeEnd)
+            delta: partial.slice(reactBroadcastLength, safeEnd)
           })
-          broadcastLength = safeEnd
+          reactBroadcastLength = safeEnd
         }
       }
 
@@ -303,6 +341,17 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
         })
         broadcastLength = streamed.length
       }
+      // react：补齐 final 的末尾（暂缓的 STREAM_TAIL_HOLD 字符）
+      if (mode === 'react') {
+        const partial = extractStreamedFinal(reactRaw) ?? ''
+        if (partial.length > reactBroadcastLength) {
+          broadcast(IPC_EVENTS.agentDelta, {
+            taskId: task.id,
+            delta: partial.slice(reactBroadcastLength)
+          })
+          reactBroadcastLength = partial.length
+        }
+      }
 
       // 无工具调用且给出结束语 -> 任务完成
       if (turn.toolCalls.length === 0) {
@@ -332,6 +381,20 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
           ? finishCall.arguments.answer.trim()
           : ''
       const businessCalls = turn.toolCalls.filter((c) => c.name !== FINISH_TOOL_NAME)
+
+      // React 降级协议里 {"final": ...} 本身就是显式结束：直接作为最终答复，
+      // 不再走「未发起调用」的纠正重试（那会白跑两轮，同一个答复还会再出现一次）
+      if (mode === 'react' && businessCalls.length === 0 && !finishAnswer) {
+        const reactFinal = (extractStreamedFinal(turn.content) ?? '').trim()
+        if (reactFinal) {
+          const rest = reactFinal.slice(reactBroadcastLength)
+          if (rest) broadcast(IPC_EVENTS.agentDelta, { taskId: task.id, delta: rest })
+          reactBroadcastLength = reactFinal.length
+          messages.push({ role: 'assistant', content: reactFinal })
+          persistReply(reactFinal)
+          break
+        }
+      }
 
       if (businessCalls.length === 0 && !finishAnswer) {
         // 模型可能把内部工具调用标记当文本输出（DSML 伪标记等）而非真正发起调用，
@@ -363,7 +426,7 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
           messages.push({
             role: 'user',
             content:
-              '你的回复未包含函数调用，任务不会因此结束。如需继续，请立即发起下一步工具调用；如任务已完成，请调用 task.finish 工具，并在 answer 参数中给出完整的最终答复。'
+              '你的回复未包含函数调用，任务不会因此结束。如需继续，请立即发起下一步工具调用；如这就是给用户的答复，请把答复写在正文里并调用 task.finish（answer 只写一句收尾即可）。'
           })
           continue
         }
@@ -376,7 +439,10 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
           throw new Error('模型多次输出协议标记文本，未能给出有效答复，请重试或换个说法')
         }
         if (mode === 'react' && finalContent) {
-          broadcast(IPC_EVENTS.agentDelta, { taskId: task.id, delta: finalContent })
+          // 已流式显示过的前缀不重复补发，避免答案接在自身后面
+          const rest =
+            finalContent.length > reactBroadcastLength ? finalContent.slice(reactBroadcastLength) : ''
+          if (rest) broadcast(IPC_EVENTS.agentDelta, { taskId: task.id, delta: rest })
         }
         messages.push({ role: 'assistant', content: finalContent || null })
         persistReply(finalContent)
@@ -408,8 +474,9 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
           return
         }
 
-        // 提前定位工具：分类用于步骤打标签；未知或不属于当前域的工具按读类型兜底
-        const tool = getTool(call.name, scope)
+        // 提前定位工具：分类用于步骤打标签；未知、跨域或只读模式下被禁用的工具按读类型兜底，
+        // 执行时 executeCall 会因为拿不到工具而返回「工具不可用」，不会真正落库
+        const tool = getTool(call.name, scope, { readOnly })
         const step = agentRepo.createStep({
           taskId: task.id,
           seq: stepCount,
@@ -459,10 +526,17 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
       }
 
       if (finishAnswer) {
-        // 显式结束：answer 即最终答复。answer 在调用参数中不经流式回调，需手动广播给 UI
-        broadcast(IPC_EVENTS.agentDelta, { taskId: task.id, delta: finishAnswer })
-        messages.push({ role: 'assistant', content: finishAnswer })
-        persistReply(finishAnswer)
+        // 正文（本轮已逐字广播）优先；answer 只在正文为空时兜底补播一次，
+        // 避免「正文 + answer」重复出现同一段答复
+        const bodyText = (
+          mode === 'native' ? streamed : (extractStreamedFinal(reactRaw) ?? '')
+        ).trim()
+        const finalAnswer = bodyText || finishAnswer
+        if (!bodyText) {
+          broadcast(IPC_EVENTS.agentDelta, { taskId: task.id, delta: finishAnswer })
+        }
+        messages.push({ role: 'assistant', content: finalAnswer })
+        persistReply(finalAnswer)
         break
       }
     }

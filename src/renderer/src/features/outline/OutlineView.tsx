@@ -23,6 +23,7 @@ export function OutlineView() {
           hasRoot={editor.rootNode !== null}
           hasNodes={editor.nodes.length > 0}
           generating={editor.generating}
+          generatingChars={editor.generatingChars}
           onAddRoot={editor.addRoot}
           onAddVolume={editor.addVolume}
           onAddChapter={editor.addChapter}

@@ -54,7 +54,11 @@ async function planChapter(
       characters,
       existingChapters: describeExistingChapters(projectId),
       titleHint
-    })
+    }),
+    // 输出是 JSON，界面上只用来显示「已生成多少字」，不直接渲染原文
+    onDelta: (delta) => {
+      if (delta) broadcast(IPC_EVENTS.draftDelta, { scope: 'chapterPlan', targetId: projectId, delta })
+    }
   })
   const plan = extractJSON<{ title?: string; outline?: string }>(text)
   return { title: (plan.title ?? '').trim(), outline: (plan.outline ?? '').trim() }

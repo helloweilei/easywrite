@@ -3,6 +3,7 @@ import { IPC_EVENTS } from '@shared/ipc-channels'
 import { PROPOSAL_TOOL_NAME } from '@shared/types'
 import type {
   AgentConfirmDecision,
+  AgentMode,
   AgentStep,
   AgentTaskStatus,
   Conversation,
@@ -43,6 +44,8 @@ export interface AgentTab {
   confirm: ConfirmPayload | null
   /** 正在从主进程读取历史消息 */
   loading: boolean
+  /** 运行模式：craft 可修改作品，ask 只读问答（禁止任何修改） */
+  mode: AgentMode
 }
 
 /** 一个域下的会话组：全局域与每个项目各一套，切换域只换显示 */
@@ -103,7 +106,9 @@ export function createBlankTab(): AgentTab {
     status: null,
     error: null,
     confirm: null,
-    loading: false
+    loading: false,
+    // 默认 Craft：与旧行为一致，用户可切到 Ask 只读问答
+    mode: 'craft'
   }
 }
 
@@ -358,30 +363,67 @@ export function useAgentTabs() {
     []
   )
 
+  /**
+   * 增量缓冲：模型每几十毫秒就推一段 delta，逐段 setState 会让 Markdown 反复整段重排。
+   * 这里按 ~50ms 合并同一 tab 的增量再一次性渲染，流式观感更顺滑；
+   * step/task/confirm 事件到达前先 flush，保证「正文 → 步骤卡片」的顺序不变。
+   */
+  const deltaBufferRef = useRef(new Map<string, { scopeKey: string; tabKey: string; text: string }>())
+  const deltaTimerRef = useRef<number | null>(null)
+
+  const flushDeltas = useCallback((): void => {
+    if (deltaTimerRef.current !== null) {
+      window.clearTimeout(deltaTimerRef.current)
+      deltaTimerRef.current = null
+    }
+    const buffered = deltaBufferRef.current
+    if (buffered.size === 0) return
+    deltaBufferRef.current = new Map()
+    for (const entry of buffered.values()) {
+      updateTab(entry.scopeKey, entry.tabKey, (tab) => {
+        const last = tab.items[tab.items.length - 1]
+        if (last && last.kind === 'message' && last.role === 'assistant') {
+          const rest = tab.items.slice(0, -1)
+          return { ...tab, items: [...rest, { ...last, content: last.content + entry.text }] }
+        }
+        return {
+          ...tab,
+          items: [
+            ...tab.items,
+            { kind: 'message', id: crypto.randomUUID(), role: 'assistant', content: entry.text }
+          ]
+        }
+      })
+    }
+  }, [updateTab])
+
+  const queueDelta = useCallback(
+    (target: { scopeKey: string; tabKey: string }, text: string): void => {
+      const key = `${target.scopeKey}|${target.tabKey}`
+      const existing = deltaBufferRef.current.get(key)
+      deltaBufferRef.current.set(key, {
+        scopeKey: target.scopeKey,
+        tabKey: target.tabKey,
+        text: (existing?.text ?? '') + text
+      })
+      if (deltaTimerRef.current !== null) return
+      deltaTimerRef.current = window.setTimeout(flushDeltas, 50)
+    },
+    [flushDeltas]
+  )
+
   useEffect(() => {
     const offDelta = window.api.events.on(IPC_EVENTS.agentDelta, (payload) => {
       const { taskId, delta } = payload as AgentDeltaEvent
       if (!delta) return
       const target = locate(taskId)
       if (!target.tabKey) return
-      updateTab(target.scopeKey, target.tabKey, (tab) => {
-        const last = tab.items[tab.items.length - 1]
-        // 增量追加到最后的 assistant 消息；若无则新建一条
-        if (last && last.kind === 'message' && last.role === 'assistant') {
-          const rest = tab.items.slice(0, -1)
-          return { ...tab, items: [...rest, { ...last, content: last.content + delta }] }
-        }
-        return {
-          ...tab,
-          items: [
-            ...tab.items,
-            { kind: 'message', id: crypto.randomUUID(), role: 'assistant', content: delta }
-          ]
-        }
-      })
+      queueDelta(target, delta)
     })
 
     const offStep = window.api.events.on(IPC_EVENTS.agentStep, (payload) => {
+      // 先落盘已缓冲的正文，避免步骤卡片插到刚流式出来的文字前面
+      flushDeltas()
       const { taskId, step } = payload as AgentStepEvent
       const target = locate(taskId)
       if (!target.tabKey) return
@@ -413,6 +455,8 @@ export function useAgentTabs() {
     })
 
     const offTask = window.api.events.on(IPC_EVENTS.agentTask, (payload) => {
+      // 任务状态变化（尤其 done）前先把缓冲正文刷出去，避免最后一段文字丢失
+      flushDeltas()
       const event = payload as AgentTaskEvent
       const target = locate(event.taskId, event.conversationId)
       if (!target.tabKey) return
@@ -433,6 +477,7 @@ export function useAgentTabs() {
     })
 
     const offConfirm = window.api.events.on(IPC_EVENTS.agentConfirm, (payload) => {
+      flushDeltas()
       const confirm = payload as ConfirmPayload
       const target = locate(confirm.taskId)
       if (!target.tabKey) return
@@ -444,8 +489,9 @@ export function useAgentTabs() {
       offStep()
       offTask()
       offConfirm()
+      if (deltaTimerRef.current !== null) window.clearTimeout(deltaTimerRef.current)
     }
-  }, [locate, updateTab, refreshHistory])
+  }, [locate, updateTab, refreshHistory, flushDeltas, queueDelta])
 
   /**
    * 发送：按当前域派生 scope。
@@ -500,7 +546,9 @@ export function useAgentTabs() {
             scope,
             ...(scope === 'project' && currentProject ? { projectId: currentProject } : {}),
             goal,
-            conversationId: tab.conversationId ?? undefined
+            conversationId: tab.conversationId ?? undefined,
+            // 模式随会话保存：Ask 只读任务由主进程过滤掉全部写/删除工具
+            mode: tab.mode
           })
         )
       } catch (err) {
@@ -521,6 +569,17 @@ export function useAgentTabs() {
     if (!lastUser || lastUser.kind !== 'message') return
     await send(lastUser.content, { appendUser: false })
   }, [send])
+
+  /** 切换当前会话的运行模式：Ask 只读问答 / Craft 可修改（写操作仍需确认） */
+  const setMode = useCallback(
+    (mode: AgentMode): void => {
+      const key = scopeKeyRef.current
+      const tab = activeTabRef.current
+      if (!tab) return
+      updateTab(key, tab.key, (current) => ({ ...current, mode }))
+    },
+    [updateTab]
+  )
 
   const setDraft = useCallback(
     (value: string): void => {
@@ -755,6 +814,7 @@ export function useAgentTabs() {
     closeTab,
     startNewConversation,
     refreshHistory,
+    setMode,
     setDraft,
     send,
     retry,

@@ -124,64 +124,64 @@
     line-height: 1.9;
   }
 
-  /* Agent 助手消息的 Markdown：字号与间距贴合聊天气泡，避免默认排版把气泡撑得很松散 */
-  .agent-markdown {
+  /* 紧凑排版 Markdown（Agent 气泡、大纲卡片等富文本）：压紧字号与块间距，避免默认排版过于松散 */
+  .markdown-compact {
     padding: 0;
     font-size: 0.875rem;
     line-height: 1.7;
   }
-  .agent-markdown > :first-child {
+  .markdown-compact > :first-child {
     margin-top: 0;
   }
-  .agent-markdown > :last-child {
+  .markdown-compact > :last-child {
     margin-bottom: 0;
   }
-  .agent-markdown p,
-  .agent-markdown ul,
-  .agent-markdown ol,
-  .agent-markdown blockquote,
-  .agent-markdown pre,
-  .agent-markdown table {
+  .markdown-compact p,
+  .markdown-compact ul,
+  .markdown-compact ol,
+  .markdown-compact blockquote,
+  .markdown-compact pre,
+  .markdown-compact table {
     margin-top: 0.5em;
     margin-bottom: 0.5em;
   }
-  .agent-markdown ul,
-  .agent-markdown ol {
+  .markdown-compact ul,
+  .markdown-compact ol {
     padding-left: 1.25em;
   }
-  .agent-markdown h1,
-  .agent-markdown h2,
-  .agent-markdown h3,
-  .agent-markdown h4,
-  .agent-markdown h5,
-  .agent-markdown h6 {
+  .markdown-compact h1,
+  .markdown-compact h2,
+  .markdown-compact h3,
+  .markdown-compact h4,
+  .markdown-compact h5,
+  .markdown-compact h6 {
     margin: 0.8em 0 0.4em;
     font-weight: 600;
     line-height: 1.4;
   }
-  .agent-markdown h1 {
+  .markdown-compact h1 {
     font-size: 1.15em;
   }
-  .agent-markdown h2 {
+  .markdown-compact h2 {
     font-size: 1.1em;
   }
-  .agent-markdown h3,
-  .agent-markdown h4,
-  .agent-markdown h5,
-  .agent-markdown h6 {
+  .markdown-compact h3,
+  .markdown-compact h4,
+  .markdown-compact h5,
+  .markdown-compact h6 {
     font-size: 1em;
   }
-  .agent-markdown pre {
+  .markdown-compact pre {
     padding: 0.6em 0.8em;
     border-radius: 6px;
   }
-  .agent-markdown code {
+  .markdown-compact code {
     font-size: 0.85em;
   }
-  .agent-markdown blockquote {
+  .markdown-compact blockquote {
     padding-left: 0.8em;
   }
-  .agent-markdown img {
+  .markdown-compact img {
     max-width: 100%;
   }
 

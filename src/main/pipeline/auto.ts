@@ -14,7 +14,7 @@ import {
   buildWorldMessages,
   extractJSON
 } from '../prompts'
-import type { PipelineStage } from '@shared/types'
+import type { DraftScope, PipelineStage } from '@shared/types'
 
 /** 运行中的流水线：控制器 + 当前正在生成的章节（中止时需单独停止章节生成） */
 interface RunningPipeline {
@@ -63,6 +63,16 @@ function progress(
 }
 
 /**
+ * 流水线阶段的流式增量：界面用末尾文字展示「模型正在写什么」，
+ * 阶段切换时由界面按 stage 变化清空，避免把上一阶段的文本接到下一阶段。
+ */
+function streamStageDraft(projectId: string, scope: DraftScope): (delta: string) => void {
+  return (delta) => {
+    if (delta) broadcast(IPC_EVENTS.draftDelta, { scope, targetId: projectId, delta })
+  }
+}
+
+/**
  * 一键托管流水线：世界观 -> 角色 -> 大纲 -> 逐章正文。
  * 创作依据取自作品本身（简介 + 补充描述，缺省用书名），不再要求用户重新输入创意；
  * 世界观与大纲可按勾选跳过并沿用已有数据；逐章生成注入所选写作技巧与项目统一文风。
@@ -87,7 +97,8 @@ export async function runPipeline(projectId: string, options: PipelineRunInput):
       worldText = await streamChat({
         ...model,
         messages: buildWorldMessages(idea),
-        signal: controller.signal
+        signal: controller.signal,
+        onDelta: streamStageDraft(projectId, 'pipeline')
       })
       const world = extractJSON<{ sections: { title: string; content: string }[] }>(worldText)
       contentRepo.replaceWorld(projectId, world.sections)
@@ -101,7 +112,8 @@ export async function runPipeline(projectId: string, options: PipelineRunInput):
       charText = await streamChat({
         ...model,
         messages: buildCharactersMessages(idea, worldText),
-        signal: controller.signal
+        signal: controller.signal,
+        onDelta: streamStageDraft(projectId, 'pipeline')
       })
       const chars = extractJSON<{ characters: { name: string; profile: string }[] }>(charText)
       contentRepo.replaceCharacters(projectId, chars.characters)
@@ -115,7 +127,8 @@ export async function runPipeline(projectId: string, options: PipelineRunInput):
       const outlineText = await streamChat({
         ...model,
         messages: buildOutlineMessages(idea, worldText, charText),
-        signal: controller.signal
+        signal: controller.signal,
+        onDelta: streamStageDraft(projectId, 'pipeline')
       })
       const outline = extractJSON<{ chapters: { title: string; content: string }[] }>(outlineText)
       outlineRepo.replaceOutline(projectId, outline.chapters)
@@ -173,7 +186,12 @@ export async function generateOutlineOnly(projectId: string): Promise<void> {
     .map((c) => `${c.name}：${c.profile}`)
     .join('\n')
   const idea = project.synopsis || project.name
-  const text = await streamChat({ ...model, messages: buildOutlineMessages(idea, world, chars) })
+  const text = await streamChat({
+    ...model,
+    messages: buildOutlineMessages(idea, world, chars),
+    // 大纲页据此显示「已生成 N 字」，避免点击后面板长时间没有任何反应
+    onDelta: streamStageDraft(projectId, 'outline')
+  })
   const outline = extractJSON<{ chapters: { title: string; content: string }[] }>(text)
   outlineRepo.replaceOutline(projectId, outline.chapters)
   broadcast(IPC_EVENTS.outlineChanged, { projectId })
