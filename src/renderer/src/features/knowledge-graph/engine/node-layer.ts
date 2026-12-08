@@ -24,8 +24,12 @@ const BASE_RADIUS = 1.8
 const RADIUS_PER_DEGREE = 0.28
 const MAX_RADIUS = 5
 const SHELL_SCALE = 1.75
-/** 光晕直径 / 节点半径：略大于外壳（直径 3.5 倍半径）即可，过大会糊掉相邻标签与连线 */
-const HALO_SCALE = 4.6
+/**
+ * 光晕直径 / 节点半径：只保留贴着球体的一圈圆形柔光。
+ * 定位后镜头贴得很近，原值 4.6 会晕成一大片光雾，干扰标签与连线；
+ * 收到 2.3 后辐射面积约为原来的 1/4（着色器仍按圆形径向衰减，不会变成方块）。
+ */
+const HALO_SCALE = 2.3
 /** 内核颜色放大倍数：超过 1 才能被泛光通道提取出辉光，过高会过曝成一大团 */
 const CORE_INTENSITY = 1.45
 const DIM_INTENSITY = 0.16

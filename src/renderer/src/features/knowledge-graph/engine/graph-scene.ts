@@ -38,8 +38,12 @@ const MAX_PIXEL_RATIO = 2
 const CLICK_MOVE_TOLERANCE = 5
 /** 定位时镜头与节点的基础距离：太近时光晕铺满画面、辉光过曝，也看不到周围的关系 */
 const FOCUS_DISTANCE = 80
-// 泛光半径取小：大半径的模糊会把辉光晕成大片光雾，降低节点与文字的清晰度
-const BLOOM = { strength: 0.75, radius: 0.18, threshold: 0.2 } as const
+// UnrealBloomPass 的 5 级 mip 是逐级累进的模糊：末两级在屏幕上会摊成 1/8～1/3 屏宽的光雾，
+// 节点看着就会挤成一团（低分辨率 mip 上采样还会带出方块感）。因此只保留前三级并压低第三级，
+// 把辉光收回节点附近，辐射范围约为原来的 1/4，形状仍是圆的。
+const BLOOM = { strength: 0.75, radius: 0, threshold: 0.2 } as const
+/** 覆盖 mip 权重：radius 置 0 后混合系数即数组本身，后两级权重归零即不再产生光雾 */
+const BLOOM_MIP_FACTORS = [1, 0.8, 0.22, 0, 0]
 const AUTO_ROTATE_SPEED = 0.35
 
 export interface SceneFocusState {
@@ -112,6 +116,8 @@ export class KnowledgeGraphScene {
       new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: 4 })
     )
     this.bloomPass = new UnrealBloomPass(new Vector2(1, 1), BLOOM.strength, BLOOM.radius, BLOOM.threshold)
+    // 依赖 three 的 UnrealBloomPass 内部 uniform：换版本时需重新确认 bloomFactors 是否仍生效
+    this.bloomPass.compositeMaterial.uniforms.bloomFactors.value = [...BLOOM_MIP_FACTORS]
     this.composer.addPass(new RenderPass(this.scene, this.camera))
     this.composer.addPass(this.bloomPass)
     // 色调映射与 sRGB 转换放在最后一步，泛光在线性空间里叠加才自然
