@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { getDatabase } from './index'
 import * as contentRepo from './content.repo'
+import { deleteProjectGraph } from './knowledge-graph.repo'
 import {
   deleteProjectDir,
   readProjectCoverDataUrl,
@@ -177,5 +178,6 @@ export function deleteProject(id: string): void {
   const info = getDatabase().prepare('DELETE FROM project WHERE id = ?').run(id)
   // SQLite 删除不存在的行不会报错，需显式检查影响行数，避免「静默成功」
   if (info.changes === 0) throw new Error('项目不存在或已被删除')
+  deleteProjectGraph(id)
   deleteProjectDir(id)
 }

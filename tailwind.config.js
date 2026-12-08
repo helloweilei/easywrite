@@ -2,7 +2,7 @@
 module.exports = {
   // 通过根节点 dark class 切换暗色主题
   darkMode: 'class',
-  content: ['./src/renderer/index.html', './src/renderer/src/**/*.{ts,tsx}'],
+  content: ['./src/renderer/*.html', './src/renderer/src/**/*.{ts,tsx}'],
   theme: {
     extend: {
       // 语义化设计令牌：颜色统一引用 CSS 变量，亮/暗主题在 index.css 中定义。

@@ -100,9 +100,22 @@ export const IPC_CHANNELS = {
     /** 一键删除全部已归档会话 */
     clearArchivedConversations: 'agent:conversations:archived:clear'
   },
+  knowledgeGraph: {
+    get: 'knowledgeGraph:get',
+    saveNode: 'knowledgeGraph:saveNode',
+    removeNode: 'knowledgeGraph:removeNode',
+    saveEdge: 'knowledgeGraph:saveEdge',
+    removeEdge: 'knowledgeGraph:removeEdge',
+    /** 从作品的角色 / 世界观同步节点（按来源 id 去重） */
+    syncFromProject: 'knowledgeGraph:syncFromProject',
+    importFile: 'knowledgeGraph:import',
+    exportFile: 'knowledgeGraph:export',
+    aiBuild: 'knowledgeGraph:aiBuild',
+    aiExpand: 'knowledgeGraph:aiExpand'
+  },
   window: {
     menuPopup: 'window:menuPopup',
-    setTheme: 'window:setTheme',
+    setTheme: 'window:setTheme'
   }
 } as const
 
@@ -127,7 +140,11 @@ export const IPC_EVENTS = {
   agentStep: 'agent:step',
   agentTask: 'agent:task',
   agentConfirm: 'agent:confirm',
-  menuPopupChanged: 'window:menuPopupChanged'
+  menuPopupChanged: 'window:menuPopupChanged',
+  /** 知识图谱数据变更，payload: { projectId } */
+  knowledgeGraphChanged: 'knowledgeGraph:changed',
+  /** 知识图谱窗口已打开时再次从菜单进入：切换到指定作品，payload: { projectId } */
+  knowledgeGraphOpenProject: 'knowledgeGraph:openProject'
 } as const
 
 type ValuesOf<T> = T[keyof T]

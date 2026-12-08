@@ -1,3 +1,5 @@
+import { ZodError } from 'zod'
+
 // better-sqlite3 的常见错误码 -> 面向用户的中文提示。
 // 原始错误仍由调用方（IPC 边界）记录日志，这里只负责把技术信息转成可读文案。
 const SQLITE_ERROR_MESSAGES: Record<string, string> = {
@@ -27,6 +29,8 @@ function getSqliteCode(err: unknown): string | undefined {
 export function toUserMessage(err: unknown): string {
   const code = getSqliteCode(err)
   if (code) return SQLITE_ERROR_MESSAGES[code] ?? '数据库操作失败'
+  // zod 的 message 是整段 issues JSON，只取各条校验文案
+  if (err instanceof ZodError) return err.issues.map((issue) => issue.message).join('；')
   if (err instanceof Error) return err.message
   return '未知错误'
 }

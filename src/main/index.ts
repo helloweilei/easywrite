@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { registerIpcHandlers } from './ipc'
 import { closeDatabase } from './db'
+import { loadRendererPage } from './windows/renderer-page'
 
 /**
  * 是否在启动时自动打开 DevTools，默认关闭。
@@ -47,12 +48,12 @@ function createWindow(): void {
     return { action: 'deny' }
   })
 
-  // 开发环境加载 vite dev server（HMR），生产环境加载打包产物
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
-  } else {
-    mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
-  }
+  // 主窗口是应用本体：关闭它时一并关闭知识图谱等附属窗口，避免进程残留一个孤立的工具窗口
+  mainWindow.on('closed', () => {
+    for (const window of BrowserWindow.getAllWindows()) window.close()
+  })
+
+  loadRendererPage(mainWindow, 'index')
 }
 
 app.whenReady().then(() => {

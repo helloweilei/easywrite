@@ -455,7 +455,9 @@ export type AgentTaskInput = z.infer<typeof agentTaskSchema>
 export const menuPopupSchema = z.object({
   x: z.number().min(0),
   y: z.number().min(0),
-  type: z.enum(['edit'])
+  type: z.enum(['edit', 'tools']),
+  /** 当前打开的作品；工具菜单据此决定知识图谱窗口默认展示哪部作品 */
+  projectId: z.string().uuid().nullish()
 })
 
 export type MenuPopupInput = z.infer<typeof menuPopupSchema>

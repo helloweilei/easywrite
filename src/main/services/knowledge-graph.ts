@@ -1,0 +1,138 @@
+import { BrowserWindow, dialog } from 'electron'
+import { randomUUID } from 'node:crypto'
+import { readFileSync, statSync, writeFileSync } from 'node:fs'
+import * as contentRepo from '../db/content.repo'
+import * as graphRepo from '../db/knowledge-graph.repo'
+import * as projectRepo from '../db/project.repo'
+import {
+  kgFileSchema,
+  type KgChangeSummary,
+  type KgImportMode
+} from '@shared/knowledge-graph'
+import {
+  fileToGraphDraft,
+  planGraphMerge,
+  toKnowledgeGraphFile,
+  type GraphDraft,
+  type MergePlan
+} from '@shared/knowledge-graph-ops'
+
+// 知识图谱的编排层：同步作品、文件导入导出。合并规则在 shared 纯函数里，落库在 repo 里，
+// 这里只负责把两者串起来并处理文件对话框等副作用。
+
+/** 导入文件大小上限：图谱 JSON 正常不过几百 KB，5MB 足够并能拒绝误选的大文件 */
+const MAX_IMPORT_BYTES = 5 * 1024 * 1024
+
+const JSON_FILTERS: Electron.FileFilter[] = [{ name: '知识图谱 JSON', extensions: ['json'] }]
+
+/** 对话框挂到发起请求的窗口上（知识图谱是独立窗口，不能用主窗口当父窗口） */
+function ownerWindow(): BrowserWindow | undefined {
+  return BrowserWindow.getFocusedWindow() ?? undefined
+}
+
+function summarize(plan: MergePlan): KgChangeSummary {
+  return {
+    addedNodeIds: plan.createNodes.map((node) => node.id),
+    addedEdgeCount: plan.createEdges.length,
+    updatedNodeCount: plan.updateNodes.length
+  }
+}
+
+/** 把草稿合并进作品图谱并落库；replace 时以空图为基准规划，再整体替换 */
+export function mergeDraftIntoGraph(
+  projectId: string,
+  draft: GraphDraft,
+  replace = false
+): KgChangeSummary {
+  const base = replace ? { nodes: [], edges: [] } : graphRepo.getGraph(projectId)
+  const plan = planGraphMerge(base, draft, randomUUID)
+  graphRepo.applyMergePlan(projectId, plan, replace)
+  return summarize(plan)
+}
+
+/** 从作品同步：角色 → 人物节点，世界观分节 → 设定节点；按来源 id 去重，可反复执行 */
+export function syncFromProject(projectId: string): KgChangeSummary {
+  const characters = contentRepo.getCharacters(projectId)
+  const sections = contentRepo.getWorld(projectId)
+  const draft: GraphDraft = {
+    nodes: [
+      ...characters.map((character) => ({
+        key: character.id,
+        sourceId: character.id,
+        type: 'character' as const,
+        name: character.name,
+        description: character.profile
+      })),
+      ...sections.map((section) => ({
+        key: section.id,
+        sourceId: section.id,
+        type: 'concept' as const,
+        name: section.title,
+        description: section.content
+      }))
+    ],
+    edges: []
+  }
+  return mergeDraftIntoGraph(projectId, draft)
+}
+
+/** 导出为 JSON 文件：返回写入路径，用户取消返回 null */
+export async function exportGraphFile(projectId: string): Promise<string | null> {
+  const project = projectRepo.getProject(projectId)
+  const file = toKnowledgeGraphFile(graphRepo.getGraph(projectId), {
+    projectName: project.name,
+    exportedAt: new Date().toISOString()
+  })
+
+  const options = {
+    title: '导出知识图谱',
+    defaultPath: `${sanitizeFileName(project.name)}-知识图谱.json`,
+    filters: JSON_FILTERS
+  }
+  const owner = ownerWindow()
+  const result = owner
+    ? await dialog.showSaveDialog(owner, options)
+    : await dialog.showSaveDialog(options)
+  if (result.canceled || !result.filePath) return null
+
+  writeFileSync(result.filePath, JSON.stringify(file, null, 2), 'utf-8')
+  return result.filePath
+}
+
+/** 从 JSON 文件导入：校验格式后按 mode 合并或替换；用户取消返回 null */
+export async function importGraphFile(
+  projectId: string,
+  mode: KgImportMode
+): Promise<KgChangeSummary | null> {
+  const options = {
+    title: '导入知识图谱',
+    filters: JSON_FILTERS,
+    properties: ['openFile' as const]
+  }
+  const owner = ownerWindow()
+  const result = owner
+    ? await dialog.showOpenDialog(owner, options)
+    : await dialog.showOpenDialog(options)
+  const filePath = result.filePaths[0]
+  if (result.canceled || !filePath) return null
+
+  if (statSync(filePath).size > MAX_IMPORT_BYTES) {
+    throw new Error('文件过大（超过 5MB），请确认选择的是知识图谱文件')
+  }
+
+  let raw: unknown
+  try {
+    raw = JSON.parse(readFileSync(filePath, 'utf-8'))
+  } catch {
+    throw new Error('文件不是合法的 JSON')
+  }
+  const parsed = kgFileSchema.safeParse(raw)
+  if (!parsed.success) throw new Error('文件格式不正确：请选择由 EasyWrite 导出的知识图谱文件')
+
+  return mergeDraftIntoGraph(projectId, fileToGraphDraft(parsed.data), mode === 'replace')
+}
+
+/** 去掉 Windows 文件名非法字符，避免保存对话框默认名报错 */
+function sanitizeFileName(name: string): string {
+  return name.replace(/[\\/:*?"<>|]/g, '_').trim() || '未命名作品'
+}

@@ -186,6 +186,30 @@ CREATE TABLE IF NOT EXISTS agent_change (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_agent_change_task ON agent_change (task_id);
+
+-- 知识图谱：人物 / 势力 / 地点 / 物品 / 事件 / 线索 / 设定 节点及其有向关系
+CREATE TABLE IF NOT EXISTS kg_node (
+  id          TEXT PRIMARY KEY,
+  project_id  TEXT NOT NULL,
+  type        TEXT NOT NULL DEFAULT 'concept',
+  name        TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  source_id   TEXT NOT NULL DEFAULT '',     -- 同步自角色 / 世界观时记录来源 id，空串表示手工或 AI 创建
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_kg_node_project ON kg_node (project_id);
+
+CREATE TABLE IF NOT EXISTS kg_edge (
+  id          TEXT PRIMARY KEY,
+  project_id  TEXT NOT NULL,
+  source_id   TEXT NOT NULL,
+  target_id   TEXT NOT NULL,
+  relation    TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_kg_edge_project ON kg_edge (project_id);
 `
 
 // 内置文风/技巧种子：固定 UUID + INSERT OR IGNORE，保证升级幂等

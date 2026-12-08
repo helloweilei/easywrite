@@ -55,6 +55,17 @@ import type {
   AgentStopInput
 } from '@shared/ipc-schema'
 import type { GenerationOptions } from '@shared/types'
+import type {
+  KgAiBuildInput,
+  KgAiExpandInput,
+  KgChangeSummary,
+  KgEdge,
+  KgImportInput,
+  KgNode,
+  KnowledgeGraph,
+  SaveKgEdgeInput,
+  SaveKgNodeInput
+} from '@shared/knowledge-graph'
 import {
   IPC_CHANNELS,
   IPC_EVENTS,
@@ -198,6 +209,28 @@ const api = {
     /** 一键删除所有已归档会话 */
     clearArchivedConversations: () =>
       invoke<number>(IPC_CHANNELS.agent.clearArchivedConversations, {})
+  },
+  knowledgeGraph: {
+    get: (projectId: string) =>
+      invoke<KnowledgeGraph>(IPC_CHANNELS.knowledgeGraph.get, { projectId }),
+    /** 带 id 为更新，否则新建 */
+    saveNode: (input: SaveKgNodeInput) => invoke<KgNode>(IPC_CHANNELS.knowledgeGraph.saveNode, input),
+    /** 删除节点会级联删除与之相连的关系 */
+    removeNode: (nodeId: string) => invoke<void>(IPC_CHANNELS.knowledgeGraph.removeNode, nodeId),
+    saveEdge: (input: SaveKgEdgeInput) => invoke<KgEdge>(IPC_CHANNELS.knowledgeGraph.saveEdge, input),
+    removeEdge: (edgeId: string) => invoke<void>(IPC_CHANNELS.knowledgeGraph.removeEdge, edgeId),
+    syncFromProject: (projectId: string) =>
+      invoke<KgChangeSummary>(IPC_CHANNELS.knowledgeGraph.syncFromProject, { projectId }),
+    /** 用户取消选择文件时返回 null */
+    importFile: (input: KgImportInput) =>
+      invoke<KgChangeSummary | null>(IPC_CHANNELS.knowledgeGraph.importFile, input),
+    /** 返回写入路径，用户取消返回 null */
+    exportFile: (projectId: string) =>
+      invoke<string | null>(IPC_CHANNELS.knowledgeGraph.exportFile, { projectId }),
+    aiBuild: (input: KgAiBuildInput) =>
+      invoke<KgChangeSummary>(IPC_CHANNELS.knowledgeGraph.aiBuild, input),
+    aiExpand: (input: KgAiExpandInput) =>
+      invoke<KgChangeSummary>(IPC_CHANNELS.knowledgeGraph.aiExpand, input)
   },
   window: {
     /** 顶栏「编辑」按钮弹出原生菜单（坐标为按钮位置，DIP） */

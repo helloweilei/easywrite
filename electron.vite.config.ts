@@ -35,7 +35,13 @@ export default defineConfig({
     },
     plugins: [react()],
     build: {
-      rollupOptions: { input: { index: resolve(__dirname, 'src/renderer/index.html') } }
+      // 多页面：主窗口 + 知识图谱独立窗口（入口名需与主进程 RendererPage 保持一致）
+      rollupOptions: {
+        input: {
+          index: resolve(__dirname, 'src/renderer/index.html'),
+          'knowledge-graph': resolve(__dirname, 'src/renderer/knowledge-graph.html')
+        }
+      }
     }
   }
 })
