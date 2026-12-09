@@ -8,14 +8,34 @@ import { openKnowledgeGraphWindow } from '../windows/knowledge-graph-window'
  * 菜单由渲染进程顶栏按钮触发 popup 弹出（见 popupAppMenu）。
  * 撤销/重做暂不绑定功能（编辑器接入撤销栈后再补），accelerator 仅用于展示快捷键。
  */
-const EDIT_MENU_ITEMS: MenuItemConstructorOptions[] = [
-  { label: '撤销', accelerator: 'CmdOrCtrl+Z' },
-  { label: '重做', accelerator: 'CmdOrCtrl+Y' }
-]
 
-/** 菜单构建上下文：工具菜单项需要知道当前作品，才能把它带进独立窗口 */
+/** 菜单构建上下文：编辑菜单要操作弹出菜单的那个窗口，工具菜单要知道当前作品 */
 interface MenuContext {
+  window: BrowserWindow
   projectId: string | null
+}
+
+/** 开发者工具用独立窗口打开：内置 dock 会挤压写作区，切主题时也容易闪一下 */
+function toggleDevTools(window: BrowserWindow): void {
+  const { webContents } = window
+  if (webContents.isDevToolsOpened()) {
+    webContents.closeDevTools()
+    return
+  }
+  webContents.openDevTools({ mode: 'detach' })
+}
+
+function buildEditMenuItems({ window }: MenuContext): MenuItemConstructorOptions[] {
+  return [
+    { label: '撤销', accelerator: 'CmdOrCtrl+Z' },
+    { label: '重做', accelerator: 'CmdOrCtrl+Y' },
+    { type: 'separator' },
+    {
+      label: '开发者工具',
+      accelerator: 'CmdOrCtrl+Shift+I',
+      click: () => toggleDevTools(window)
+    }
+  ]
 }
 
 function buildToolsMenuItems({ projectId }: MenuContext): MenuItemConstructorOptions[] {
@@ -26,7 +46,7 @@ const MENU_BUILDERS: Record<
   MenuPopupInput['type'],
   (context: MenuContext) => MenuItemConstructorOptions[]
 > = {
-  edit: () => EDIT_MENU_ITEMS,
+  edit: buildEditMenuItems,
   tools: buildToolsMenuItems
 }
 
@@ -43,7 +63,7 @@ export function popupAppMenu(
   window: BrowserWindow,
   { x, y, type, projectId, callback }: MenuPopupInput & { callback?: () => void }
 ): void {
-  const template = MENU_BUILDERS[type]({ projectId: projectId ?? null })
+  const template = MENU_BUILDERS[type]({ window, projectId: projectId ?? null })
   const menu = Menu.buildFromTemplate(template)
   // popup 只接受整数坐标，按钮的 getBoundingClientRect 常带小数，传入会抛 conversion failure
   menu.popup({ window, x: Math.round(x), y: Math.round(y), callback })
