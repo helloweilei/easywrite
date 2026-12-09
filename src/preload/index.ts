@@ -236,7 +236,8 @@ const api = {
     /** 顶栏「编辑」按钮弹出原生菜单（坐标为按钮位置，DIP） */
     menuPopup: (input: MenuPopupInput) => invoke<void>(IPC_CHANNELS.window.menuPopup, input),
     /** 主题切换时同步 Windows 标题栏 overlay 配色 */
-    setTheme: (input: TitleBarThemeInput) => invoke<void>(IPC_CHANNELS.window.setTheme, input)
+    setTheme: (input: TitleBarThemeInput) => invoke<void>(IPC_CHANNELS.window.setTheme, input),
+    openGraphWindow: (projectId: string) => invoke<void>(IPC_CHANNELS.window.openGraphWindow, { projectId })
   },
   events: {
     /** 订阅任意广播事件（通道受 IpcEventChannel 约束），回调收到事件 payload */

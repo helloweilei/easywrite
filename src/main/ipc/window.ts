@@ -1,8 +1,10 @@
 import { BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { IPC_CHANNELS, IPC_EVENTS } from '@shared/ipc-channels'
-import { menuPopupSchema, titleBarThemeSchema } from '@shared/ipc-schema'
+import { menuPopupSchema, openGraphWindowSchema, titleBarThemeSchema } from '@shared/ipc-schema'
 import { applyTitleBarTheme, popupAppMenu } from '../utils/app-menu'
 import { handle } from './shared'
+import { open } from 'fs'
+import { openKnowledgeGraphWindow } from '../windows/knowledge-graph-window'
 
 /**
  * 取发起请求的窗口：应用有主窗口与知识图谱窗口，必须按 sender 定位，
@@ -27,5 +29,8 @@ export function registerWindowHandlers(): void {
   handle(IPC_CHANNELS.window.setTheme, titleBarThemeSchema, ({ mode }, event) => {
     const win = senderWindow(event)
     if (win) applyTitleBarTheme(win, mode)
+  })
+  handle(IPC_CHANNELS.window.openGraphWindow, openGraphWindowSchema, ({ projectId }) => {
+    openKnowledgeGraphWindow(projectId)
   })
 }

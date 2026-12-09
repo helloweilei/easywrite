@@ -20,10 +20,16 @@ export function useGraphProjects(): ProjectSummary[] {
 
   const loadProjects = useCallback(async () => {
     try {
+      const initialProjectId  = readInitialProjectId()
+      if (!initialProjectId) {
+        setProjects([])
+        setProjectId(null)
+        return
+      }
       const list = unwrap(await window.api.project.list())
       setProjects(list)
       const { projectId } = useKnowledgeGraphStore.getState()
-      const preferredId = projectId ?? readInitialProjectId()
+      const preferredId = projectId ?? initialProjectId
       const exists = list.some((project) => project.id === preferredId)
       setProjectId(exists ? preferredId : (list[0]?.id ?? null))
     } catch (error) {

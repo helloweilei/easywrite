@@ -91,14 +91,24 @@ export function CharactersView() {
     }
   }
 
+  const openRelationGraph = () => {
+    if (!projectId) return
+    window.api.window.openGraphWindow(projectId)
+  }
+
   return (
     <PageShell
       title="角色设定"
       description="维护主要角色卡（姓名、人设、背景等），可增删改查。"
       actions={
-        <Button onClick={() => void addCharacter()}>
-          <Plus size={16} /> 新增角色
-        </Button>
+        <>
+          <Button key="add" onClick={() => void addCharacter()}>
+            <Plus size={16} /> 新增角色
+          </Button>
+          <Button key="graph" onClick={() => void openRelationGraph()}>
+            <Plus size={16} /> 关系图谱
+          </Button>
+        </>
       }
     >
       {error && <p className="mb-4 text-sm text-destructive">{error}</p>}

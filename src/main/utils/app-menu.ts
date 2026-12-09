@@ -38,8 +38,8 @@ function buildEditMenuItems({ window }: MenuContext): MenuItemConstructorOptions
   ]
 }
 
-function buildToolsMenuItems({ projectId }: MenuContext): MenuItemConstructorOptions[] {
-  return [{ label: '知识图谱', click: () => openKnowledgeGraphWindow(projectId) }]
+function buildToolsMenuItems(): MenuItemConstructorOptions[] {
+  return [{ label: '知识图谱', click: () => openKnowledgeGraphWindow() }]
 }
 
 const MENU_BUILDERS: Record<

@@ -1,3 +1,4 @@
+import { open } from 'fs'
 import { z } from 'zod'
 
 // IPC 入参的 zod 校验：所有跨进程数据在主进程边界统一校验，类型由 schema 推导，避免手写类型漂移。
@@ -468,3 +469,6 @@ export const titleBarThemeSchema = z.object({
 })
 
 export type TitleBarThemeInput = z.infer<typeof titleBarThemeSchema>
+export const openGraphWindowSchema = z.object({
+  projectId: projectIdSchema
+})

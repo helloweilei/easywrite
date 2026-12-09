@@ -50,8 +50,7 @@ export function GraphHeader({ projects, actions }: GraphHeaderProps) {
         <Orbit size={18} className="kg-spin-slow text-primary" />
         <span className="kg-title text-sm font-semibold tracking-[0.2em]">知识图谱</span>
       </div>
-
-      <DropdownMenu>
+      { projectId ? <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button
             type="button"
@@ -76,21 +75,23 @@ export function GraphHeader({ projects, actions }: GraphHeaderProps) {
             </DropdownMenuItem>
           ))}
         </DropdownMenuContent>
-      </DropdownMenu>
+      </DropdownMenu> : <span className="text-primary">新项目</span> }
 
       <div className="ml-auto flex items-center gap-1" style={noDragStyle}>
         <HeaderButton disabled={isDisabled} onClick={() => openDialog({ kind: 'node' })}>
           <Plus size={14} />
           新建节点
         </HeaderButton>
-        <HeaderButton disabled={isDisabled} onClick={() => openDialog({ kind: 'ai-build' })} highlight>
-          <Sparkles size={14} />
-          AI 构建
-        </HeaderButton>
-        <HeaderButton disabled={isDisabled} onClick={() => void actions.syncFromProject()}>
-          <BookOpenCheck size={14} />
-          同步作品
-        </HeaderButton>
+        { projectId ? <>
+          <HeaderButton disabled={isDisabled} onClick={() => openDialog({ kind: 'ai-build' })} highlight>
+            <Sparkles size={14} />
+            AI 构建
+          </HeaderButton>
+          <HeaderButton disabled={isDisabled} onClick={() => void actions.syncFromProject()}>
+            <BookOpenCheck size={14} />
+            同步作品
+          </HeaderButton>
+        </> : undefined }
         <HeaderButton disabled={isDisabled} onClick={() => openDialog({ kind: 'import' })}>
           <Upload size={14} />
           导入

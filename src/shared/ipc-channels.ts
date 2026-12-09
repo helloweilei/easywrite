@@ -111,11 +111,12 @@ export const IPC_CHANNELS = {
     importFile: 'knowledgeGraph:import',
     exportFile: 'knowledgeGraph:export',
     aiBuild: 'knowledgeGraph:aiBuild',
-    aiExpand: 'knowledgeGraph:aiExpand'
+    aiExpand: 'knowledgeGraph:aiExpand',
   },
   window: {
     menuPopup: 'window:menuPopup',
-    setTheme: 'window:setTheme'
+    setTheme: 'window:setTheme',
+    openGraphWindow: 'knowledgeGraph:openGraphWindow',
   }
 } as const
 
