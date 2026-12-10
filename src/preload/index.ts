@@ -60,8 +60,10 @@ import type {
   KgAiExpandInput,
   KgChangeSummary,
   KgEdge,
+  KgFileExportInput,
   KgImportInput,
   KgNode,
+  KgStandaloneImportResult,
   KnowledgeGraph,
   SaveKgEdgeInput,
   SaveKgNodeInput
@@ -227,6 +229,15 @@ const api = {
     /** 返回写入路径，用户取消返回 null */
     exportFile: (projectId: string) =>
       invoke<string | null>(IPC_CHANNELS.knowledgeGraph.exportFile, { projectId }),
+    /** 独立图谱：选择并校验 JSON 文件，返回内容与文件名 */
+    importStandaloneFile: () =>
+      invoke<KgStandaloneImportResult | null>(
+        IPC_CHANNELS.knowledgeGraph.importStandaloneFile,
+        {}
+      ),
+    /** 通用图谱：把内存图谱写成 JSON 文件，返回路径，用户取消返回 null */
+    exportStandaloneFile: (input: KgFileExportInput) =>
+      invoke<string | null>(IPC_CHANNELS.knowledgeGraph.exportStandaloneFile, input),
     aiBuild: (input: KgAiBuildInput) =>
       invoke<KgChangeSummary>(IPC_CHANNELS.knowledgeGraph.aiBuild, input),
     aiExpand: (input: KgAiExpandInput) =>

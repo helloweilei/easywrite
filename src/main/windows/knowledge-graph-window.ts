@@ -16,12 +16,19 @@ const GRAPH_WINDOW_COLORS = {
 /** 全局只保留一个知识图谱窗口：重复打开时聚焦并切换作品，而不是越开越多 */
 let graphWindow: BrowserWindow | null = null
 
-/** 打开（或聚焦）知识图谱窗口；projectId 为空时由窗口内的作品选择器决定展示哪部作品 */
+/**
+ * 打开（或聚焦）知识图谱窗口。
+ * 工具菜单不带作品，此时窗口回到「通用图谱」（不关联作品）；
+ * 从作品页进入则带上 projectId，窗口已打开时切换作用域而非新开窗口。
+ */
 export function openKnowledgeGraphWindow(projectId?: string | null): void {
   if (graphWindow && !graphWindow.isDestroyed()) {
     if (graphWindow.isMinimized()) graphWindow.restore()
     graphWindow.focus()
-    if (projectId) graphWindow.webContents.send(IPC_EVENTS.knowledgeGraphOpenProject, { projectId })
+    // 传 null 也要下发：用户在顶栏选过作品后，再从工具菜单进入应回到通用图谱
+    graphWindow.webContents.send(IPC_EVENTS.knowledgeGraphOpenProject, {
+      projectId: projectId ?? null
+    })
     return
   }
 
@@ -54,7 +61,9 @@ export function openKnowledgeGraphWindow(projectId?: string | null): void {
     graphWindow = null
   })
   window.webContents.setWindowOpenHandler((details) => {
+    if (details.url.startsWith('https://') || details.url.startsWith('http://')) {
     void shell.openExternal(details.url)
+  }
     return { action: 'deny' }
   })
 

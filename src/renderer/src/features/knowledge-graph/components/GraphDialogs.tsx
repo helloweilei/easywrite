@@ -141,7 +141,7 @@ const IMPORT_OPTIONS: { mode: KgImportMode; title: string; detail: string; icon:
   {
     mode: 'replace',
     title: '替换现有图谱',
-    detail: '先清空当前作品的全部节点与关系，再导入文件内容。',
+    detail: '先清空当前图谱的全部节点与关系，再导入文件内容。',
     icon: Replace
   }
 ]

@@ -1,13 +1,16 @@
 import { BrowserWindow, dialog } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
+import { basename } from 'node:path'
 import * as contentRepo from '../db/content.repo'
 import * as graphRepo from '../db/knowledge-graph.repo'
 import * as projectRepo from '../db/project.repo'
 import {
   kgFileSchema,
   type KgChangeSummary,
-  type KgImportMode
+  type KgFileExportInput,
+  type KgImportMode,
+  type KnowledgeGraphFile
 } from '@shared/knowledge-graph'
 import {
   fileToGraphDraft,
@@ -78,32 +81,46 @@ export function syncFromProject(projectId: string): KgChangeSummary {
 
 /** 导出为 JSON 文件：返回写入路径，用户取消返回 null */
 export async function exportGraphFile(projectId: string): Promise<string | null> {
-  const project = projectRepo.getProject(projectId)
+  const projectName = projectRepo.getProject(projectId).name
   const file = toKnowledgeGraphFile(graphRepo.getGraph(projectId), {
-    projectName: project.name,
+    projectName,
     exportedAt: new Date().toISOString()
   })
+  const filePath = await askSavePath(`${sanitizeFileName(projectName)}-知识图谱.json`)
+  if (!filePath) return null
 
+  writeFileSync(filePath, JSON.stringify(file, null, 2), 'utf-8')
+  return filePath
+}
+
+/** 通用图谱不入库：把渲染进程内存中的图谱直接写成 JSON 文件，返回路径，取消返回 null */
+export async function saveGraphFile(input: KgFileExportInput): Promise<string | null> {
+  const filePath = await askSavePath(sanitizeFileName(input.defaultName))
+  if (!filePath) return null
+
+  writeFileSync(filePath, JSON.stringify(input.file, null, 2), 'utf-8')
+  return filePath
+}
+
+/** 弹出保存对话框，返回用户选择的路径；取消返回 null */
+async function askSavePath(defaultPath: string): Promise<string | null> {
   const options = {
     title: '导出知识图谱',
-    defaultPath: `${sanitizeFileName(project.name)}-知识图谱.json`,
+    defaultPath,
     filters: JSON_FILTERS
   }
   const owner = ownerWindow()
   const result = owner
     ? await dialog.showSaveDialog(owner, options)
     : await dialog.showSaveDialog(options)
-  if (result.canceled || !result.filePath) return null
-
-  writeFileSync(result.filePath, JSON.stringify(file, null, 2), 'utf-8')
-  return result.filePath
+  return result.canceled || !result.filePath ? null : result.filePath
 }
 
-/** 从 JSON 文件导入：校验格式后按 mode 合并或替换；用户取消返回 null */
-export async function importGraphFile(
-  projectId: string,
-  mode: KgImportMode
-): Promise<KgChangeSummary | null> {
+/** 选择并解析知识图谱文件：校验格式后返回内容与文件名，用户取消返回 null */
+export async function pickGraphFile(): Promise<{
+  file: KnowledgeGraphFile
+  fileName: string
+} | null> {
   const options = {
     title: '导入知识图谱',
     filters: JSON_FILTERS,
@@ -128,8 +145,17 @@ export async function importGraphFile(
   }
   const parsed = kgFileSchema.safeParse(raw)
   if (!parsed.success) throw new Error('文件格式不正确：请选择由 EasyWrite 导出的知识图谱文件')
+  return { file: parsed.data, fileName: basename(filePath) }
+}
 
-  return mergeDraftIntoGraph(projectId, fileToGraphDraft(parsed.data), mode === 'replace')
+/** 从 JSON 文件导入作品图谱：按 mode 合并或替换；用户取消返回 null */
+export async function importGraphFile(
+  projectId: string,
+  mode: KgImportMode
+): Promise<KgChangeSummary | null> {
+  const picked = await pickGraphFile()
+  if (!picked) return null
+  return mergeDraftIntoGraph(projectId, fileToGraphDraft(picked.file), mode === 'replace')
 }
 
 /** 去掉 Windows 文件名非法字符，避免保存对话框默认名报错 */

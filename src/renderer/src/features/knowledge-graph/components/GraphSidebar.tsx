@@ -1,7 +1,8 @@
 import { useMemo, useState, type KeyboardEvent } from 'react'
-import { Crosshair, Search } from 'lucide-react'
+import { Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { KG_NODE_TYPE_LABELS, KG_NODE_TYPES, type KgNode } from '@shared/knowledge-graph'
 import { normalizeKgName } from '@shared/knowledge-graph-ops'
+import { Button } from '@renderer/components/ui/button'
 import { Input } from '@renderer/components/ui/input'
 import { cn } from '@renderer/lib/utils'
 import { useKnowledgeGraphStore } from '../store'
@@ -23,6 +24,8 @@ export function GraphSidebar() {
   const toggleType = useKnowledgeGraphStore((state) => state.toggleType)
   const showAllTypes = useKnowledgeGraphStore((state) => state.showAllTypes)
   const requestFocus = useKnowledgeGraphStore((state) => state.requestFocus)
+  const openDialog = useKnowledgeGraphStore((state) => state.openDialog)
+  const isBusy = useKnowledgeGraphStore((state) => state.pendingTask !== null)
   const [query, setQuery] = useState('')
 
   const countsByType = useMemo(() => {
@@ -103,25 +106,67 @@ export function GraphSidebar() {
       <section className="flex min-h-0 flex-1 flex-col pt-2">
         <div className="flex items-center justify-between px-3 pb-1.5">
           <span className="kg-section-title">节点</span>
-          <span className="font-mono text-[10px] text-muted-foreground">
-            {matchedNodes.length}/{graph.nodes.length}
-          </span>
+          <div className="flex items-center gap-2">
+            {/* 新建节点放在节点清单旁：通用图谱与作品图谱都从这里创建 */}
+            <Button
+              variant="ghost"
+              size="sm"
+              title="新建节点"
+              disabled={isBusy}
+              onClick={() => openDialog({ kind: 'node' })}
+              className="h-6 gap-1 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+            >
+              <Plus size={12} />
+              新建节点
+            </Button>
+            <span className="font-mono text-[10px] text-muted-foreground">
+              {matchedNodes.length}/{graph.nodes.length}
+            </span>
+          </div>
         </div>
         <ul className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-3">
           {matchedNodes.slice(0, LIST_LIMIT).map((node) => (
-            <li key={node.id}>
+            <li
+              key={node.id}
+              className={cn(
+                'group flex items-center rounded pr-1 transition-colors hover:bg-primary/10',
+                node.id === selectedNodeId && 'kg-list-active'
+              )}
+            >
               <button
                 type="button"
                 onClick={() => requestFocus(node.id)}
-                className={cn(
-                  'group flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors hover:bg-primary/10',
-                  node.id === selectedNodeId && 'kg-list-active'
-                )}
+                className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left text-xs"
               >
                 <TypeDot type={node.type} />
                 <span className="min-w-0 flex-1 truncate">{node.name}</span>
-                <Crosshair size={12} className="shrink-0 text-primary opacity-0 transition-opacity group-hover:opacity-100" />
               </button>
+              {/* 编辑 / 删除放在节点行右侧：选中、悬停或聚焦时出现 */}
+              <div
+                className={cn(
+                  'flex shrink-0 items-center opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100',
+                  node.id === selectedNodeId && 'opacity-100'
+                )}
+              >
+                <button
+                  type="button"
+                  aria-label={`编辑节点 ${node.name}`}
+                  title="编辑"
+                  onClick={() => openDialog({ kind: 'node', node })}
+                  className="rounded p-1 text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  <Pencil size={12} />
+                </button>
+                <button
+                  type="button"
+                  aria-label={`删除节点 ${node.name}`}
+                  title="删除"
+                  onClick={() => openDialog({ kind: 'delete-node', nodeId: node.id })}
+                  className="rounded p-1 text-muted-foreground transition-colors hover:text-destructive"
+                >
+                  <Trash2 size={12} />
+                </button>
+              </div>
             </li>
           ))}
           {matchedNodes.length === 0 && (

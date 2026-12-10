@@ -21,6 +21,10 @@ interface FocusRequest {
 interface KnowledgeGraphState {
   projectId: string | null
   graph: KnowledgeGraph
+  /** 通用图谱不入库：切换作品时暂存内存内容，切回时恢复；关窗即丢弃，持久化靠导入导出 */
+  standaloneGraph: KnowledgeGraph
+  /** 独立图谱最近一次导入的文件名，顶栏据此展示数据来源；未导入过为空 */
+  sourceFileName: string | null
   isLoading: boolean
   /** 正在执行的耗时操作文案（AI 构建等），非空时画布显示扫描遮罩 */
   pendingTask: string | null
@@ -33,6 +37,7 @@ interface KnowledgeGraphState {
   dialog: GraphDialog | null
 
   setProjectId: (projectId: string | null) => void
+  setSourceFileName: (fileName: string | null) => void
   setGraph: (graph: KnowledgeGraph) => void
   setLoading: (isLoading: boolean) => void
   setPendingTask: (task: string | null) => void
@@ -51,9 +56,16 @@ interface KnowledgeGraphState {
 
 const EMPTY_GRAPH: KnowledgeGraph = { nodes: [], edges: [] }
 
+/** 从作品页打开图谱窗口时 URL 带 projectId；工具入口不带，即通用图谱（无关联作品） */
+function readInitialProjectId(): string | null {
+  return new URLSearchParams(window.location.search).get('projectId')
+}
+
 export const useKnowledgeGraphStore = create<KnowledgeGraphState>((set, get) => ({
-  projectId: null,
+  projectId: readInitialProjectId(),
   graph: EMPTY_GRAPH,
+  standaloneGraph: EMPTY_GRAPH,
+  sourceFileName: null,
   isLoading: false,
   pendingTask: null,
   selectedNodeId: null,
@@ -65,10 +77,22 @@ export const useKnowledgeGraphStore = create<KnowledgeGraphState>((set, get) => 
   dialog: null,
 
   setProjectId: (projectId) => {
-    if (projectId === get().projectId) return
-    // 切换作品时清空与旧图谱绑定的状态，避免选中 / 探索指向不存在的节点
-    set({ projectId, graph: EMPTY_GRAPH, selectedNodeId: null, explore: null, dialog: null })
+    const state = get()
+    if (projectId === state.projectId) return
+    // 离开无作品图谱时把内存内容暂存下来，切回时恢复；作品图谱一律重新从主进程加载
+    const standaloneGraph = state.projectId === null ? state.graph : state.standaloneGraph
+    // 切换作用域时清空与旧图谱绑定的状态，避免选中 / 探索指向不存在的节点
+    set({
+      projectId,
+      standaloneGraph,
+      graph: projectId === null ? standaloneGraph : EMPTY_GRAPH,
+      selectedNodeId: null,
+      explore: null,
+      dialog: null
+    })
   },
+
+  setSourceFileName: (sourceFileName) => set({ sourceFileName }),
 
   setGraph: (graph) => {
     const nodeIds = new Set(graph.nodes.map((node) => node.id))

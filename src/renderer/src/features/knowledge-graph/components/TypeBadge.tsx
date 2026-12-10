@@ -21,7 +21,7 @@ export function TypeBadge({ type, className }: { type: KgNodeType; className?: s
     <span
       style={style}
       className={cn(
-        'kg-type-badge inline-flex items-center gap-1.5 rounded-sm px-1.5 py-0.5 text-[11px] tracking-wider',
+        'kg-type-badge inline-flex items-center gap-1.5 rounded-sm px-1.5 py-0.5 text-[8px] tracking-wider',
         className
       )}
     >

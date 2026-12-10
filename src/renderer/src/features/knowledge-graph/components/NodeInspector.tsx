@@ -1,15 +1,5 @@
 import { useMemo, type ReactNode } from 'react'
-import {
-  ArrowLeft,
-  ArrowRight,
-  Crosshair,
-  Network,
-  Pencil,
-  Plus,
-  Sparkles,
-  Trash2,
-  X
-} from 'lucide-react'
+import { ArrowLeft, ArrowRight, Network, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react'
 import type { KgEdge, KgNode } from '@shared/knowledge-graph'
 import { Button } from '@renderer/components/ui/button'
 import { cn } from '@renderer/lib/utils'
@@ -23,9 +13,10 @@ interface RelationItem {
   isOutgoing: boolean
 }
 
-/** 右侧详情面板：节点信息、操作（定位 / 探索 / AI 扩展 / 编辑 / 删除）与关系列表 */
+/** 右侧详情面板：节点信息、AI 扩展、关系列表与底部的探索入口 */
 export function NodeInspector({ actions }: { actions: GraphActions }) {
   const graph = useKnowledgeGraphStore((state) => state.graph)
+  const projectId = useKnowledgeGraphStore((state) => state.projectId)
   const selectedNodeId = useKnowledgeGraphStore((state) => state.selectedNodeId)
   const explore = useKnowledgeGraphStore((state) => state.explore)
   const isBusy = useKnowledgeGraphStore((state) => state.pendingTask !== null)
@@ -50,9 +41,9 @@ export function NodeInspector({ actions }: { actions: GraphActions }) {
   return (
     <aside className="kg-panel kg-inspector flex w-80 shrink-0 flex-col border-l border-primary/15">
       <div className="flex items-start gap-2 p-4 pb-3">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 flex gap-2 items-center">
+          <h3 className="kg-title mt-2 break-words text-lg font-semibold leading-snug">{node.name}</h3>
           <TypeBadge type={node.type} />
-          <h2 className="kg-title mt-2 break-words text-lg font-semibold leading-snug">{node.name}</h2>
         </div>
         <button
           type="button"
@@ -64,48 +55,31 @@ export function NodeInspector({ actions }: { actions: GraphActions }) {
         </button>
       </div>
 
-      <div className="grid grid-cols-3 gap-1.5 px-4">
-        <ActionButton icon={<Crosshair size={14} />} label="定位" onClick={() => requestFocus(node.id)} />
-        <ActionButton
-          icon={<Network size={14} />}
-          label={isExploringThis ? '探索中' : '探索'}
-          isActive={isExploringThis}
-          onClick={() => startExplore(node.id)}
-        />
-        <ActionButton
-          icon={<Sparkles size={14} />}
-          label="AI 扩展"
-          disabled={isBusy}
-          onClick={() => openDialog({ kind: 'ai-expand', nodeId: node.id })}
-        />
-        <ActionButton
-          icon={<Pencil size={14} />}
-          label="编辑"
-          onClick={() => openDialog({ kind: 'node', node })}
-        />
-        <ActionButton
-          icon={<Plus size={14} />}
-          label="关系"
-          onClick={() => openDialog({ kind: 'edge', sourceId: node.id })}
-        />
-        <ActionButton
-          icon={<Trash2 size={14} />}
-          label="删除"
-          isDanger
-          onClick={() => openDialog({ kind: 'delete-node', nodeId: node.id })}
-        />
-      </div>
-
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
         <section className="mt-4">
           <h3 className="kg-section-title mb-1.5">描述</h3>
           <p className="whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
-            {node.description || '暂无描述，可点击「编辑」补充，或用「AI 扩展」推演。'}
+            {node.description ||
+              (projectId
+                ? '暂无描述，可点击「编辑」补充，或用「AI 扩展」推演。'
+                : '暂无描述，可点击「编辑」补充。')}
           </p>
         </section>
 
         <section className="mt-5">
-          <h3 className="kg-section-title mb-1.5">关系 · {relations.length}</h3>
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <h3 className="kg-section-title">关系 · {relations.length}</h3>
+            <Button
+              variant="ghost"
+              size="sm"
+              title="添加关系"
+              onClick={() => openDialog({ kind: 'edge', sourceId: node.id })}
+              className="h-6 gap-1 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+            >
+              <Plus size={12} />
+              关系
+            </Button>
+          </div>
           {relations.length === 0 && <p className="text-xs text-muted-foreground">还没有关系</p>}
           <ul className="space-y-1">
             {relations.map(({ edge, other, isOutgoing }) => (
@@ -149,34 +123,32 @@ export function NodeInspector({ actions }: { actions: GraphActions }) {
           </ul>
         </section>
       </div>
+
+      <div className="border-t border-primary/10 p-3 flex gap-2">
+        {/* AI 扩展依赖作品资料（角色 / 世界观），未关联作品时不提供 */}
+        {projectId &&
+          <Button
+            variant="outline"
+            className="w-full gap-1.5 border-primary/20 bg-primary/5 text-xs mb-2"
+            disabled={isBusy}
+            onClick={() => openDialog({ kind: 'ai-expand', nodeId: node.id })}
+          >
+            <Sparkles size={14} />
+            AI 扩展
+          </Button>
+        }
+        <Button
+          variant="outline"
+          onClick={() => startExplore(node.id)}
+          className={cn(
+            'w-full gap-1.5 border-primary/20 bg-primary/5 text-xs',
+            isExploringThis && 'border-primary/70 text-primary'
+          )}
+        >
+          <Network size={14} />
+          {isExploringThis ? '探索中' : '探索'}
+        </Button>
+      </div>
     </aside>
-  )
-}
-
-interface ActionButtonProps {
-  icon: ReactNode
-  label: string
-  onClick: () => void
-  disabled?: boolean
-  isActive?: boolean
-  isDanger?: boolean
-}
-
-function ActionButton({ icon, label, onClick, disabled, isActive, isDanger }: ActionButtonProps) {
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      disabled={disabled}
-      onClick={onClick}
-      className={cn(
-        'h-8 gap-1 border-primary/20 bg-primary/5 px-1 text-xs',
-        isActive && 'border-primary/70 text-primary',
-        isDanger && 'hover:border-destructive/50 hover:bg-destructive/10 hover:text-destructive'
-      )}
-    >
-      {icon}
-      {label}
-    </Button>
   )
 }

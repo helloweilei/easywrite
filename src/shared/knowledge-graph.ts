@@ -78,6 +78,12 @@ export interface KnowledgeGraph {
   edges: KgEdge[]
 }
 
+/**
+ * 通用图谱的固定标识：不关联任何作品，也不写入数据库，
+ * 仅作为内存中节点 / 关系的 projectId 占位；持久化只通过导入导出 JSON 文件完成。
+ */
+export const KG_STANDALONE_SCOPE_ID = '00000000-0000-4000-8000-000000000001'
+
 // ---------------- IPC 入参 ----------------
 
 const projectIdSchema = z.string().uuid()
@@ -154,6 +160,12 @@ export interface KgChangeSummary {
   updatedNodeCount: number
 }
 
+/** 独立图谱导入结果：文件内容交给渲染进程合并，fileName 用于顶栏展示 */
+export interface KgStandaloneImportResult {
+  file: KnowledgeGraphFile
+  fileName: string
+}
+
 // ---------------- 导入导出文件格式 ----------------
 
 export const KG_FILE_FORMAT = 'easywrite-knowledge-graph'
@@ -191,3 +203,11 @@ export const kgFileSchema = z.object({
 })
 
 export type KnowledgeGraphFile = z.infer<typeof kgFileSchema>
+
+/** 通用图谱导出：内容由渲染进程的内存图谱生成，主进程只做校验与写盘 */
+export const kgFileExportSchema = z.object({
+  file: kgFileSchema,
+  defaultName: z.string().trim().min(1).max(120)
+})
+
+export type KgFileExportInput = z.infer<typeof kgFileExportSchema>

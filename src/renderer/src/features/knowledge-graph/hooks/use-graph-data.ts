@@ -5,14 +5,10 @@ import { unwrap } from '@renderer/lib/ipc'
 import { toast } from '@renderer/store/toast'
 import { useKnowledgeGraphStore } from '../store'
 
-/** 窗口 URL 上的初始作品 id（主进程打开窗口时通过查询参数传入） */
-function readInitialProjectId(): string | null {
-  return new URLSearchParams(window.location.search).get('projectId')
-}
-
 /**
- * 作品列表与当前作品：优先用打开窗口时带入的作品；没有则默认第一部（列表按最近更新排序）。
- * 窗口已打开时再次从菜单进入，主进程推送 openProject 事件切换作品。
+ * 作品列表与当前作品：从工具菜单进入时不关联任何作品（通用图谱），
+ * 只有窗口以作品方式打开、或用户在顶栏主动选择作品时才关联。
+ * 窗口已打开时再从作品页进入会切换作品，从工具菜单进入则切回通用图谱。
  */
 export function useGraphProjects(): ProjectSummary[] {
   const [projects, setProjects] = useState<ProjectSummary[]>([])
@@ -20,18 +16,11 @@ export function useGraphProjects(): ProjectSummary[] {
 
   const loadProjects = useCallback(async () => {
     try {
-      const initialProjectId  = readInitialProjectId()
-      if (!initialProjectId) {
-        setProjects([])
-        setProjectId(null)
-        return
-      }
       const list = unwrap(await window.api.project.list())
       setProjects(list)
+      // 当前作品被删除时回到通用图谱，避免停留在已不存在的作品上
       const { projectId } = useKnowledgeGraphStore.getState()
-      const preferredId = projectId ?? initialProjectId
-      const exists = list.some((project) => project.id === preferredId)
-      setProjectId(exists ? preferredId : (list[0]?.id ?? null))
+      if (projectId && !list.some((project) => project.id === projectId)) setProjectId(null)
     } catch (error) {
       toast.error(`读取作品列表失败：${(error as Error).message}`)
     }
@@ -41,7 +30,8 @@ export function useGraphProjects(): ProjectSummary[] {
     void loadProjects()
     const offProjectChanged = window.api.events.onProjectChanged(() => void loadProjects())
     const offOpenProject = window.api.events.on(IPC_EVENTS.knowledgeGraphOpenProject, (payload) => {
-      const { projectId } = payload as { projectId: string }
+      // projectId 为 null 表示从工具菜单进入，切回通用图谱
+      const { projectId } = payload as { projectId: string | null }
       setProjectId(projectId)
     })
     return () => {
@@ -53,14 +43,18 @@ export function useGraphProjects(): ProjectSummary[] {
   return projects
 }
 
-/** 加载当前作品的图谱，并订阅变更广播（本窗口或 Agent 等其他来源的修改都会刷新） */
+/** 加载当前作品图谱并订阅变更广播；通用图谱只存在内存里，不走主进程 */
 export function useGraphData(): void {
   const projectId = useKnowledgeGraphStore((state) => state.projectId)
   const setGraph = useKnowledgeGraphStore((state) => state.setGraph)
   const setLoading = useKnowledgeGraphStore((state) => state.setLoading)
 
   useEffect(() => {
-    if (!projectId) return
+    // 通用图谱（无关联作品）不落库，切换过来时 store 已恢复内存中的内容
+    if (!projectId) {
+      setLoading(false)
+      return
+    }
     let isCancelled = false
 
     const load = async (): Promise<void> => {

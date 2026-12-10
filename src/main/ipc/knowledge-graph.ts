@@ -1,15 +1,23 @@
+import { z } from 'zod'
 import { IPC_CHANNELS, IPC_EVENTS } from '@shared/ipc-channels'
 import {
   kgAiBuildSchema,
   kgAiExpandSchema,
   kgEntityIdSchema,
+  kgFileExportSchema,
   kgImportSchema,
   kgProjectInputSchema,
   saveKgEdgeSchema,
   saveKgNodeSchema
 } from '@shared/knowledge-graph'
 import * as graphRepo from '../db/knowledge-graph.repo'
-import { exportGraphFile, importGraphFile, syncFromProject } from '../services/knowledge-graph'
+import {
+  exportGraphFile,
+  importGraphFile,
+  pickGraphFile,
+  saveGraphFile,
+  syncFromProject
+} from '../services/knowledge-graph'
 import { aiBuildGraph, aiExpandNode } from '../services/knowledge-graph-ai'
 import { broadcast } from '../utils/events'
 import { handle } from './shared'
@@ -49,6 +57,11 @@ export function registerKnowledgeGraphHandlers(): void {
   })
   handle(IPC_CHANNELS.knowledgeGraph.exportFile, kgProjectInputSchema, ({ projectId }) =>
     exportGraphFile(projectId)
+  )
+  // 通用图谱只存在渲染进程内存里，这里只负责对话框与文件读写，不触碰数据库
+  handle(IPC_CHANNELS.knowledgeGraph.importStandaloneFile, z.object({}), () => pickGraphFile())
+  handle(IPC_CHANNELS.knowledgeGraph.exportStandaloneFile, kgFileExportSchema, (input) =>
+    saveGraphFile(input)
   )
   handle(IPC_CHANNELS.knowledgeGraph.importFile, kgImportSchema, async ({ projectId, mode }) => {
     const summary = await importGraphFile(projectId, mode)

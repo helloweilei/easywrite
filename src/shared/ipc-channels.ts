@@ -110,6 +110,10 @@ export const IPC_CHANNELS = {
     syncFromProject: 'knowledgeGraph:syncFromProject',
     importFile: 'knowledgeGraph:import',
     exportFile: 'knowledgeGraph:export',
+    /** 通用图谱不入库：选择并校验 JSON 文件后把内容交给渲染进程 */
+    importStandaloneFile: 'knowledgeGraph:importStandaloneFile',
+    /** 通用图谱不入库：把渲染进程内存中的图谱写成 JSON 文件 */
+    exportStandaloneFile: 'knowledgeGraph:exportStandaloneFile',
     aiBuild: 'knowledgeGraph:aiBuild',
     aiExpand: 'knowledgeGraph:aiExpand',
   },

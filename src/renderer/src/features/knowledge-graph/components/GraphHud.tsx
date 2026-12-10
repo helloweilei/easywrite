@@ -42,12 +42,7 @@ export function GraphHud({ actions }: { actions: GraphActions }) {
         左键旋转 · 右键平移 · 滚轮缩放 · 单击选中 · 双击定位
       </p>
 
-      {isEmpty && projectId && !pendingTask && <EmptyState actions={actions} />}
-      {!projectId && !isLoading && (
-        <div className="absolute inset-0 flex items-center justify-center text-sm text-muted-foreground">
-          还没有作品，请先在主窗口创建作品
-        </div>
-      )}
+      {isEmpty && !pendingTask && <EmptyState actions={actions} hasProject={Boolean(projectId)} />}
       {pendingTask && <ScanningOverlay text={pendingTask} />}
     </div>
   )
@@ -139,24 +134,30 @@ function HudIconButton({ label, children, onClick, disabled, isActive }: HudIcon
   )
 }
 
-function EmptyState({ actions }: { actions: GraphActions }) {
+function EmptyState({ actions, hasProject }: { actions: GraphActions; hasProject: boolean }) {
   const openDialog = useKnowledgeGraphStore((state) => state.openDialog)
   return (
     <div className="absolute inset-0 flex items-center justify-center">
       <div className="kg-glass pointer-events-auto w-[26rem] rounded-xl p-6 text-center">
         <h3 className="kg-title text-base font-semibold tracking-widest">构建你的故事宇宙</h3>
         <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-          用知识图谱梳理人物关系、世界观与伏笔线索。可以让 AI 通读设定自动生成，也可以从作品同步后手工连线。
+          {hasProject
+            ? '用知识图谱梳理人物关系、世界观与伏笔线索。可以让 AI 通读设定自动生成，也可以从作品同步后手工连线。'
+            : '不关联任何作品，也不会自动保存：手工新建节点，或用导入 / 导出 JSON 文件保存与分享。'}
         </p>
-        <div className="mt-5 grid grid-cols-2 gap-2">
-          <Button size="sm" onClick={() => openDialog({ kind: 'ai-build' })}>
-            <Sparkles size={14} />
-            AI 构建
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => void actions.syncFromProject()}>
-            <BookOpenCheck size={14} />
-            同步角色与世界观
-          </Button>
+        <div className={cn('mt-5 grid gap-2', hasProject ? 'grid-cols-2' : 'grid-cols-1')}>
+          {hasProject && (
+            <>
+              <Button size="sm" onClick={() => openDialog({ kind: 'ai-build' })}>
+                <Sparkles size={14} />
+                AI 构建
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => void actions.syncFromProject()}>
+                <BookOpenCheck size={14} />
+                同步角色与世界观
+              </Button>
+            </>
+          )}
           <Button size="sm" variant="outline" onClick={() => openDialog({ kind: 'node' })}>
             <Plus size={14} />
             手工新建节点
