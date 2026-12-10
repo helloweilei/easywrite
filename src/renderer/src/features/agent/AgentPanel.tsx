@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import {
   Archive,
   Bot,
+  Brain,
   Check,
   ChevronDown,
   Compass,
@@ -31,7 +32,8 @@ import { useProjectFormStore, type ProjectPrefill } from '@renderer/store/projec
 import { cn } from '@renderer/lib/utils'
 import { IPC_EVENTS } from '@shared/ipc-channels'
 import type { Conversation } from '@shared/types'
-import { useAgentTabs, type AgentTab, type SessionItem } from './hooks/use-agent-tabs'
+import { useAgentTabs, type AgentTab } from './hooks/use-agent-tabs'
+import type { SessionItem } from './session-item'
 import { AgentComposer } from './AgentComposer'
 import { GuideCard } from './GuideCard'
 import { MarkdownContent } from '@renderer/components/ui/markdown-content'
@@ -197,6 +199,38 @@ function ToolTrace({ item }: { item: Extract<SessionItem, { kind: 'tool' }> }) {
 }
 
 /**
+ * 模型思考过程：默认展开实时滚动，用户可折叠。
+ * 只在当前会话内展示，不写入会话历史（重开会话不会再出现）。
+ */
+function ThinkingTrace({ content }: { content: string }) {
+  const [open, setOpen] = useState(true)
+  return (
+    <div className="rounded-lg border border-dashed border-border bg-muted/30">
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        className="flex w-full items-center gap-2 px-3 py-1.5 text-left"
+      >
+        <Brain size={14} className="shrink-0 text-muted-foreground" />
+        <span className="text-xs font-medium text-muted-foreground">思考过程</span>
+        <ChevronDown
+          size={14}
+          className={cn(
+            'ml-auto shrink-0 text-muted-foreground transition-transform',
+            open && 'rotate-180'
+          )}
+        />
+      </button>
+      {open && (
+        <pre className="max-h-60 overflow-auto whitespace-pre-wrap border-t border-dashed border-border px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+          {content}
+        </pre>
+      )}
+    </div>
+  )
+}
+
+/**
  * 判断正文是否是「原始工具数据」：整体为 JSON 对象/数组，
  * 或形如 `chapter.read: {...}`。这类内容折叠展示，不铺满消息区。
  */
@@ -232,7 +266,16 @@ function SessionItemView({
       />
     )
   }
-  if (item.kind === 'step') return <ToolCallCard step={item.step} />
+  if (item.kind === 'thinking') {
+    return (
+      <div className="flex justify-start">
+        <div className="w-full max-w-[92%]">
+          <ThinkingTrace content={item.content} />
+        </div>
+      </div>
+    )
+  }
+  if (item.kind === 'step') return <ToolCallCard step={item.step} stream={item.stream} />
   if (item.kind === 'tool') return <ToolTrace item={item} />
   if (item.role === 'user') return <UserMessage content={item.content} onEdit={onEdit} />
   // 模型偶尔把工具参数/结果当正文输出，这类原始 JSON 折叠成卡片而不是铺满消息区

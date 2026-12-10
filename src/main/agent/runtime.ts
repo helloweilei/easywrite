@@ -55,6 +55,8 @@ const MAX_LEAK_RETRIES = 2
 // 「回复未包含函数调用」的提醒重试上限：超过则把最后一次文本作为最终答复兜底结束。
 // 显式结束约定下，不发起调用一律视为未完成——不再按措辞猜测文本是计划还是答复
 const MAX_PLAN_RETRIES = 2
+// 正文为空的 finish 重试上限：正文没有内容即视为未给出答复，与 answer 措辞无关
+const MAX_EMPTY_FINISH_RETRIES = 1
 
 /** 进行中的任务：taskId -> AbortController，供 agent.stop 中止 */
 const registry = new Map<string, AbortController>()
@@ -253,6 +255,7 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
   let stepCount = 0
   let leakRetries = 0
   let planRetries = 0
+  let emptyFinishRetries = 0
   // 任务级信任范围：用户点「本任务内信任」后置为 write，后续 write 步骤跳过确认
   let trustScope: AgentTrustScope = 'none'
 
@@ -311,12 +314,17 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
         }
       }
 
+      // 推理模型的思考过程单独广播，和正文/工具输出分开渲染
+      const onReasoning = (delta: string): void => {
+        if (delta) broadcast(IPC_EVENTS.agentThinking, { taskId: task.id, delta })
+      }
+
       let turn: AgentModelTurn
       try {
         turn =
           mode === 'native'
-            ? await nativeTurn(model, messages, toolsWithFinish, controller.signal, onDelta)
-            : await reactTurn(model, messages, controller.signal, onDelta)
+            ? await nativeTurn(model, messages, toolsWithFinish, controller.signal, onDelta, onReasoning)
+            : await reactTurn(model, messages, controller.signal, onDelta, onReasoning)
       } catch (err) {
         if (controller.signal.aborted) {
           agentRepo.updateTask(task.id, { status: 'cancelled', finishedAt: new Date().toISOString() })
@@ -381,6 +389,13 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
           ? finishCall.arguments.answer.trim()
           : ''
       const businessCalls = turn.toolCalls.filter((c) => c.name !== FINISH_TOOL_NAME)
+
+      // 降级模式只有 final 会流式展示：工具轮次里的 thought 在这里补播，
+      // 否则用户只看到一连串工具卡片，不知道每步的判断依据
+      if (mode === 'react' && businessCalls.length > 0) {
+        const thought = turn.content.trim()
+        if (thought) broadcast(IPC_EVENTS.agentDelta, { taskId: task.id, delta: thought })
+      }
 
       // React 降级协议里 {"final": ...} 本身就是显式结束：直接作为最终答复，
       // 不再走「未发起调用」的纠正重试（那会白跑两轮，同一个答复还会再出现一次）
@@ -460,6 +475,18 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
               }
             : {})
         })
+        // 这一步的决策说明也写入会话：刷新后仍能按「说明 → 工具卡片」的顺序回看
+        const narration = (looksLikeToolCallLeak(turn.content)
+          ? stripProtocolMarkup(turn.content)
+          : turn.content
+        ).trim()
+        if (narration) {
+          conversationRepo.appendMessage({
+            conversationId: conversation.id,
+            role: 'assistant',
+            content: narration
+          })
+        }
       }
 
       // 逐个执行工具调用
@@ -526,17 +553,25 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
       }
 
       if (finishAnswer) {
-        // 正文（本轮已逐字广播）优先；answer 只在正文为空时兜底补播一次，
-        // 避免「正文 + answer」重复出现同一段答复
+        // 答复以正文为准：正文为空即没有实际答复，不把 answer 当作答复展示，
+        // 无论 answer 写的是中文收尾语、英文单词还是其他内容都一样判定
         const bodyText = (
           mode === 'native' ? streamed : (extractStreamedFinal(reactRaw) ?? '')
         ).trim()
-        const finalAnswer = bodyText || finishAnswer
         if (!bodyText) {
-          broadcast(IPC_EVENTS.agentDelta, { taskId: task.id, delta: finishAnswer })
+          if (emptyFinishRetries < MAX_EMPTY_FINISH_RETRIES) {
+            emptyFinishRetries += 1
+            messages.push({
+              role: 'user',
+              content:
+                '你上一条回复只调用了 task.finish，正文为空，用户看不到任何实际答复。请把完整答复直接写在正文里（会实时展示），answer 只写一句收尾；写完后再调用 task.finish。'
+            })
+            continue
+          }
+          throw new Error('模型没有在正文中返回实际答复，请重试')
         }
-        messages.push({ role: 'assistant', content: finalAnswer })
-        persistReply(finalAnswer)
+        messages.push({ role: 'assistant', content: bodyText })
+        persistReply(bodyText)
         break
       }
     }
@@ -594,6 +629,12 @@ async function executeCall(
     stepId,
     signal,
     recordChange: (change) => agentRepo.recordChange({ taskId, ...change })
+  }
+  // 只有声明 stream 的工具才注入流式输出通道，增量广播给对应步骤卡片
+  if (tool.stream) {
+    ctx.emitStream = (delta) => {
+      if (delta) broadcast(IPC_EVENTS.agentToolStream, { taskId, stepId, delta })
+    }
   }
 
   try {

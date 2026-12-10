@@ -43,7 +43,7 @@ export function buildFinishToolDefinition(): AgentToolDefinition {
     function: {
       name: FINISH_TOOL_NAME,
       description:
-        '任务完成时调用此工具结束任务。给用户的答复请直接写在回复正文中（会实时逐字展示），answer 只写一句简短收尾（如「以上是我的建议」）；不要把长篇答复放进 answer。',
+        '任务完成时调用此工具结束任务。给用户的答复必须写在回复正文中（会实时逐字展示），answer 只写一句简短收尾（如「以上是我的建议」），不要把长篇答复放进 answer。正文为空时任务不会结束，会被要求重写正文。',
       parameters: {
         type: 'object',
         properties: {
@@ -319,14 +319,16 @@ export async function nativeTurn(
   messages: AgentMessage[],
   tools: AgentToolDefinition[],
   signal: AbortSignal,
-  onDelta: (delta: string) => void
+  onDelta: (delta: string) => void,
+  onReasoning?: (delta: string) => void
 ): Promise<AgentModelTurn> {
   const { content, toolCalls } = await streamChatWithTools({
     ...model,
     messages,
     tools,
     signal,
-    onDelta
+    onDelta,
+    onReasoning
   })
   return { content, toolCalls: parseToolCalls(toolCalls) }
 }
@@ -340,8 +342,9 @@ export function buildReactInstruction(tools: AgentToolDefinition[]): string {
     '当前端点不支持原生工具调用，你以文本 JSON 协议使用工具。',
     `可用工具：\n${toolList || '（无）'}`,
     '每轮你必须只输出一个 JSON 对象，二选一：',
-    '调用工具：{"thought":"你的思考","tool":"工具名","arguments":{...}}',
-    '结束回答：{"thought":"你的思考","final":"给用户的答复"}'
+    '调用工具：{"thought":"为什么调用它、当前判断（会展示给用户）","tool":"工具名","arguments":{...}}',
+    '结束回答：{"thought":"你的思考","final":"给用户的答复"}',
+    'thought 会展示给用户：有需要解释的判断就写清目的与依据，没有则留空即可；不要只写「继续」「下一步」这类空话。'
   ].join('\n\n')
 }
 
@@ -386,13 +389,15 @@ export async function reactTurn(
   model: ActiveModel,
   messages: AgentMessage[],
   signal: AbortSignal,
-  onDelta: (delta: string) => void
+  onDelta: (delta: string) => void,
+  onReasoning?: (delta: string) => void
 ): Promise<AgentModelTurn> {
   const full = await streamChat({
     ...model,
     messages: toPlainMessages(messages),
     signal,
-    onDelta
+    onDelta,
+    onReasoning
   })
   return parseReactResponse(full)
 }

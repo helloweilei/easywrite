@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { buildFinishToolDefinition, extractStreamedFinal } from '../src/main/agent/protocol'
+import {
+  buildFinishToolDefinition,
+  buildReactInstruction,
+  extractStreamedFinal
+} from '../src/main/agent/protocol'
+import { parseStreamDelta } from '../src/main/llm/client'
 
 describe('extractStreamedFinal：降级模式的逐字输出', () => {
   it('未闭合的 final 也能返回已生成部分', () => {
@@ -47,5 +52,47 @@ describe('finish 工具契约', () => {
     const description = buildFinishToolDefinition().function.description ?? ''
     expect(description).toContain('正文')
     expect(description).toContain('answer')
+  })
+})
+
+describe('buildReactInstruction', () => {
+  it('要求 thought 说明调用目的与依据，且会展示给用户', () => {
+    const text = buildReactInstruction([])
+    expect(text).toContain('thought')
+    expect(text).toContain('展示给用户')
+    expect(text).toContain('目的')
+  })
+})
+
+describe('parseStreamDelta：思考过程与正文分流', () => {
+  const chunk = (delta: Record<string, unknown>): string =>
+    JSON.stringify({ choices: [{ delta }] })
+
+  it('解析 DeepSeek 的 reasoning_content，不混入正文', () => {
+    expect(parseStreamDelta(chunk({ reasoning_content: '先判断用户意图' }))).toEqual({
+      content: '',
+      reasoning: '先判断用户意图'
+    })
+  })
+
+  it('兼容 reasoning 字段', () => {
+    expect(parseStreamDelta(chunk({ reasoning: '另一种字段名' }))).toEqual({
+      content: '',
+      reasoning: '另一种字段名'
+    })
+  })
+
+  it('正文与思考同时出现时分别返回', () => {
+    expect(parseStreamDelta(chunk({ content: '答复', reasoning_content: '思考' }))).toEqual({
+      content: '答复',
+      reasoning: '思考'
+    })
+  })
+
+  it('普通内容、结束标记与非法载荷都安全降级', () => {
+    expect(parseStreamDelta(chunk({ content: '你好' }))).toEqual({ content: '你好', reasoning: '' })
+    expect(parseStreamDelta('[DONE]')).toEqual({ content: '', reasoning: '' })
+    expect(parseStreamDelta('{"choices":[]}')).toEqual({ content: '', reasoning: '' })
+    expect(parseStreamDelta('not json')).toEqual({ content: '', reasoning: '' })
   })
 })

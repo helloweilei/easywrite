@@ -15,6 +15,8 @@ export interface StreamChatOptions {
   signal?: AbortSignal
   /** 每收到一段增量文本即回调（用于向渲染进程转发流式输出） */
   onDelta?: (delta: string) => void
+  /** 推理模型的思考过程增量（不进入正文，单独展示） */
+  onReasoning?: (delta: string) => void
 }
 
 /** 去掉 baseUrl 末尾多余斜杠，避免拼出 //chat/completions */
@@ -26,16 +28,35 @@ function endpoint(baseUrl: string): string {
   return `${normalizeBaseUrl(baseUrl)}/chat/completions`
 }
 
-/** 解析单个 SSE data 载荷，返回其中的增量文本（无则空串） */
-function extractDelta(data: string): string {
-  if (!data || data === '[DONE]') return ''
+/** 单条 SSE 载荷中的正文与思考过程（不同端点字段名不同，统一在这里收敛） */
+export interface StreamDeltaText {
+  content: string
+  reasoning: string
+}
+
+/**
+ * 解析单个 SSE data 载荷，返回其中的增量正文与思考过程。
+ * 兼容 DeepSeek 的 reasoning_content 与部分端点的 reasoning 字段。
+ */
+export function parseStreamDelta(data: string): StreamDeltaText {
+  if (!data || data === '[DONE]') return { content: '', reasoning: '' }
   try {
-    const json = JSON.parse(data)
-    return json.choices?.[0]?.delta?.content ?? ''
+    const delta = JSON.parse(data).choices?.[0]?.delta ?? {}
+    return {
+      content: typeof delta.content === 'string' ? delta.content : '',
+      reasoning: extractReasoning(delta)
+    }
   } catch {
     // 心跳或注释行，忽略
-    return ''
+    return { content: '', reasoning: '' }
   }
+}
+
+/** 从 delta 中取思考过程文本；端点可能用 reasoning_content 或 reasoning */
+function extractReasoning(delta: { reasoning_content?: unknown; reasoning?: unknown }): string {
+  if (typeof delta.reasoning_content === 'string') return delta.reasoning_content
+  if (typeof delta.reasoning === 'string') return delta.reasoning
+  return ''
 }
 
 /**
@@ -43,7 +64,8 @@ function extractDelta(data: string): string {
  * 可通过 AbortSignal 取消（用户点击「停止」）。
  */
 export async function streamChat(options: StreamChatOptions): Promise<string> {
-  const { baseUrl, apiKey, model, temperature = 0.8, messages, signal, onDelta } = options
+  const { baseUrl, apiKey, model, temperature = 0.8, messages, signal, onDelta, onReasoning } =
+    options
 
   const res = await fetch(endpoint(baseUrl), {
     method: 'POST',
@@ -71,6 +93,9 @@ export async function streamChat(options: StreamChatOptions): Promise<string> {
     full += delta
     onDelta?.(delta)
   }
+  const pushReasoning = (delta: string) => {
+    if (delta) onReasoning?.(delta)
+  }
 
   while (true) {
     const { done, value } = await reader.read()
@@ -81,12 +106,19 @@ export async function streamChat(options: StreamChatOptions): Promise<string> {
     buffer = lines.pop() ?? ''
     for (const raw of lines) {
       const line = raw.trim()
-      if (line.startsWith('data:')) push(extractDelta(line.slice(5).trim()))
+      if (!line.startsWith('data:')) continue
+      const delta = parseStreamDelta(line.slice(5).trim())
+      push(delta.content)
+      pushReasoning(delta.reasoning)
     }
   }
 
   const last = buffer.trim()
-  if (last.startsWith('data:')) push(extractDelta(last.slice(5).trim()))
+  if (last.startsWith('data:')) {
+    const delta = parseStreamDelta(last.slice(5).trim())
+    push(delta.content)
+    pushReasoning(delta.reasoning)
+  }
 
   return full
 }
@@ -128,6 +160,10 @@ export interface StreamChatWithToolsResult {
 
 interface StreamDelta {
   content?: string | null
+  /** DeepSeek / 部分推理端点的思考过程增量 */
+  reasoning_content?: string | null
+  /** 另一些端点的同义字段 */
+  reasoning?: string | null
   tool_calls?: Array<{
     index?: number
     id?: string
@@ -150,8 +186,19 @@ export async function streamChatWithTools(options: {
   tools?: AgentToolDefinition[]
   signal?: AbortSignal
   onDelta?: (delta: string) => void
+  onReasoning?: (delta: string) => void
 }): Promise<StreamChatWithToolsResult> {
-  const { baseUrl, apiKey, model, temperature = 0.8, messages, tools, signal, onDelta } = options
+  const {
+    baseUrl,
+    apiKey,
+    model,
+    temperature = 0.8,
+    messages,
+    tools,
+    signal,
+    onDelta,
+    onReasoning
+  } = options
 
   const body: Record<string, unknown> = { model, messages, temperature, stream: true }
   if (tools && tools.length > 0) {
@@ -187,6 +234,8 @@ export async function streamChatWithTools(options: {
       content += delta.content
       onDelta?.(delta.content)
     }
+    const reasoning = extractReasoning(delta)
+    if (reasoning) onReasoning?.(reasoning)
     for (const call of delta.tool_calls ?? []) {
       const index = call.index ?? 0
       const acc = byIndex.get(index) ?? { id: '', name: '', arguments: '' }

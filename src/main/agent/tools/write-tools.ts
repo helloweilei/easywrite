@@ -90,11 +90,17 @@ async function generateRewrite(
   chapterId: string,
   target: string,
   instruction: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onDelta?: (delta: string) => void
 ): Promise<string> {
   const model = getActiveModel()
   const ctx = buildContext(projectId, chapterId)
-  return streamChat({ ...model, messages: buildRewriteMessages(ctx, target, instruction, ''), signal })
+  return streamChat({
+    ...model,
+    messages: buildRewriteMessages(ctx, target, instruction, ''),
+    signal,
+    onDelta
+  })
 }
 
 export function registerWriteTools(): void {
@@ -187,12 +193,21 @@ export function registerWriteTools(): void {
     inputSchema: chapterRewriteRangeSchema,
     risk: 'write',
     category: 'write',
+    // 改写稿由模型逐字生成，声明后可在步骤卡片里实时展示
+    stream: true,
     preview: async (input, ctx) => {
       const chapter = loadChapter(ctx.projectId, input.chapterId)
       assertFingerprint(chapter.content, input.fingerprint)
       const range = assertRange(input.range, chapter.content.length)
       const before = chapter.content.slice(range.start, range.end)
-      const after = await generateRewrite(ctx.projectId, input.chapterId, before, input.instruction, ctx.signal)
+      const after = await generateRewrite(
+        ctx.projectId,
+        input.chapterId,
+        before,
+        input.instruction,
+        ctx.signal,
+        ctx.emitStream
+      )
       rewriteCache.set(ctx.stepId, after)
       return {
         entity: 'chapter',
@@ -204,9 +219,24 @@ export function registerWriteTools(): void {
       }
     },
     run: async (input, ctx) => {
-      const after = rewriteCache.get(ctx.stepId)
-      if (after === undefined) throw new Error('改写结果缺失，请重试')
-      rewriteCache.delete(ctx.stepId)
+      // 确认流程走 preview 时已有缓存；「本任务内信任」会跳过 preview，此时在这里补生成
+      let after = rewriteCache.get(ctx.stepId)
+      if (after === undefined) {
+        const chapter = loadChapter(ctx.projectId, input.chapterId)
+        assertFingerprint(chapter.content, input.fingerprint)
+        const range = assertRange(input.range, chapter.content.length)
+        const before = chapter.content.slice(range.start, range.end)
+        after = await generateRewrite(
+          ctx.projectId,
+          input.chapterId,
+          before,
+          input.instruction,
+          ctx.signal,
+          ctx.emitStream
+        )
+      } else {
+        rewriteCache.delete(ctx.stepId)
+      }
 
       const release = await acquireChapterWriteLock(input.chapterId)
       try {

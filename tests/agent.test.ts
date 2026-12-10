@@ -268,4 +268,8 @@ describe('buildFinishToolDefinition', () => {
     expect(definition.function.name).toBe(FINISH_TOOL_NAME)
     expect(definition.function.parameters.required).toEqual(['answer'])
   })
+
+  it('描述明确正文为空时任务不会结束', () => {
+    expect(buildFinishToolDefinition().function.description).toContain('正文为空')
+  })
 })

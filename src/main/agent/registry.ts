@@ -22,6 +22,11 @@ export interface AgentToolContext {
   stepId: string
   /** 任务取消信号：写工具内部的 LLM 调用据此中止 */
   signal?: AbortSignal
+  /**
+   * 向渲染进程推送本步骤的专属流式输出（如生成中的正文）。
+   * 只有声明了 stream: true 的工具才会拿到该函数，避免普通工具误用。
+   */
+  emitStream?: (delta: string) => void
   /** 记录改动快照，供任务级撤销 */
   recordChange: (change: {
     entity: 'chapter' | 'outline' | 'world' | 'character' | 'style' | 'skill'
@@ -45,6 +50,11 @@ export interface AgentTool<Input> {
   availableIn?: readonly ConversationScope[]
   /** 写操作返回确认卡所需的前后对比；读操作不实现 */
   preview?: (input: Input, ctx: AgentToolContext) => Promise<AgentChangePreview>
+  /**
+   * 声明该工具会输出流式内容（通过 ctx.emitStream）。
+   * 声明后 runtime 才会把增量广播为 agentToolStream，UI 在步骤卡片里实时展示。
+   */
+  stream?: boolean
   run: (input: Input, ctx: AgentToolContext) => Promise<unknown>
 }
 

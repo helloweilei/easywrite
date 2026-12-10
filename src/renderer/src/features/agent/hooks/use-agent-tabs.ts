@@ -16,18 +16,12 @@ import { toast } from '@renderer/store/toast'
 import { unwrap } from '@renderer/lib/ipc'
 import type { ConfirmPayload } from '../ConfirmDiffCard'
 import { parseProposalCard } from '../proposal'
+import type { SessionItem } from '../session-item'
+import { appendStreamText, appendToolStream } from '../stream-items'
 
 // Agent 多会话状态：按「域」分组（全局向导 / 每个项目各一组），
 // 每组内部是多 tab 时间线，互不覆盖；主进程事件带 taskId 路由到对应 tab，
 // 因此多个会话（甚至跨域）可以同时运行、来回切换而不串消息。
-
-export type SessionItem =
-  | { kind: 'message'; id: string; role: 'user' | 'assistant'; content: string }
-  | { kind: 'step'; id: string; step: AgentStep }
-  /** 历史里的工具留痕：只有工具名与结果摘要，没有实时步骤的完整入参 */
-  | { kind: 'tool'; id: string; tool: string | null; ok: boolean; content: string }
-  /** 全局向导产出的作品方案卡（结构化数据，渲染成卡片而非普通气泡） */
-  | { kind: 'proposal'; id: string; card: ProposalCard }
 
 /** 一个会话 tab 的完整状态 */
 export interface AgentTab {
@@ -77,6 +71,22 @@ interface AgentDeltaEvent {
   taskId: string
   delta: string
 }
+
+interface AgentThinkingEvent {
+  taskId: string
+  delta: string
+}
+
+interface AgentToolStreamEvent {
+  taskId: string
+  stepId: string
+  delta: string
+}
+
+/** 待渲染的流式片段：正文 / 思考按 tab 聚合，工具输出按步骤聚合 */
+type BufferedStream =
+  | { kind: 'answer' | 'thinking'; scopeKey: string; tabKey: string; text: string }
+  | { kind: 'tool'; scopeKey: string; tabKey: string; stepId: string; text: string }
 
 const DEFAULT_TITLE = '新对话'
 const TITLE_MAX = 24
@@ -364,11 +374,11 @@ export function useAgentTabs() {
   )
 
   /**
-   * 增量缓冲：模型每几十毫秒就推一段 delta，逐段 setState 会让 Markdown 反复整段重排。
-   * 这里按 ~50ms 合并同一 tab 的增量再一次性渲染，流式观感更顺滑；
+   * 流式缓冲：模型每几十毫秒就推一段增量，逐段 setState 会让 Markdown 反复整段重排。
+   * 这里按 ~50ms 合并同一 tab 的正文 / 思考 / 工具输出再一次性渲染，流式观感更顺滑；
    * step/task/confirm 事件到达前先 flush，保证「正文 → 步骤卡片」的顺序不变。
    */
-  const deltaBufferRef = useRef(new Map<string, { scopeKey: string; tabKey: string; text: string }>())
+  const streamBufferRef = useRef(new Map<string, BufferedStream>())
   const deltaTimerRef = useRef<number | null>(null)
 
   const flushDeltas = useCallback((): void => {
@@ -376,40 +386,56 @@ export function useAgentTabs() {
       window.clearTimeout(deltaTimerRef.current)
       deltaTimerRef.current = null
     }
-    const buffered = deltaBufferRef.current
+    const buffered = streamBufferRef.current
     if (buffered.size === 0) return
-    deltaBufferRef.current = new Map()
+    streamBufferRef.current = new Map()
     for (const entry of buffered.values()) {
-      updateTab(entry.scopeKey, entry.tabKey, (tab) => {
-        const last = tab.items[tab.items.length - 1]
-        if (last && last.kind === 'message' && last.role === 'assistant') {
-          const rest = tab.items.slice(0, -1)
-          return { ...tab, items: [...rest, { ...last, content: last.content + entry.text }] }
-        }
-        return {
-          ...tab,
-          items: [
-            ...tab.items,
-            { kind: 'message', id: crypto.randomUUID(), role: 'assistant', content: entry.text }
-          ]
-        }
-      })
+      updateTab(entry.scopeKey, entry.tabKey, (tab) =>
+        entry.kind === 'tool'
+          ? { ...tab, items: appendToolStream(tab.items, entry.stepId, entry.text) }
+          : { ...tab, items: appendStreamText(tab.items, entry.kind, entry.text) }
+      )
     }
   }, [updateTab])
 
-  const queueDelta = useCallback(
-    (target: { scopeKey: string; tabKey: string }, text: string): void => {
-      const key = `${target.scopeKey}|${target.tabKey}`
-      const existing = deltaBufferRef.current.get(key)
-      deltaBufferRef.current.set(key, {
+  const scheduleFlush = useCallback((): void => {
+    if (deltaTimerRef.current !== null) return
+    deltaTimerRef.current = window.setTimeout(flushDeltas, 50)
+  }, [flushDeltas])
+
+  const queueStream = useCallback(
+    (
+      target: { scopeKey: string; tabKey: string },
+      kind: 'answer' | 'thinking',
+      text: string
+    ): void => {
+      const key = `${target.scopeKey}|${target.tabKey}|${kind}`
+      const existing = streamBufferRef.current.get(key)
+      streamBufferRef.current.set(key, {
+        kind,
         scopeKey: target.scopeKey,
         tabKey: target.tabKey,
         text: (existing?.text ?? '') + text
       })
-      if (deltaTimerRef.current !== null) return
-      deltaTimerRef.current = window.setTimeout(flushDeltas, 50)
+      scheduleFlush()
     },
-    [flushDeltas]
+    [scheduleFlush]
+  )
+
+  const queueToolStream = useCallback(
+    (target: { scopeKey: string; tabKey: string }, stepId: string, text: string): void => {
+      const key = `${target.scopeKey}|${target.tabKey}|tool:${stepId}`
+      const existing = streamBufferRef.current.get(key)
+      streamBufferRef.current.set(key, {
+        kind: 'tool',
+        scopeKey: target.scopeKey,
+        tabKey: target.tabKey,
+        stepId,
+        text: (existing?.text ?? '') + text
+      })
+      scheduleFlush()
+    },
+    [scheduleFlush]
   )
 
   useEffect(() => {
@@ -418,7 +444,23 @@ export function useAgentTabs() {
       if (!delta) return
       const target = locate(taskId)
       if (!target.tabKey) return
-      queueDelta(target, delta)
+      queueStream(target, 'answer', delta)
+    })
+
+    const offThinking = window.api.events.on(IPC_EVENTS.agentThinking, (payload) => {
+      const { taskId, delta } = payload as AgentThinkingEvent
+      if (!delta) return
+      const target = locate(taskId)
+      if (!target.tabKey) return
+      queueStream(target, 'thinking', delta)
+    })
+
+    const offToolStream = window.api.events.on(IPC_EVENTS.agentToolStream, (payload) => {
+      const { taskId, stepId, delta } = payload as AgentToolStreamEvent
+      if (!delta) return
+      const target = locate(taskId)
+      if (!target.tabKey) return
+      queueToolStream(target, stepId, delta)
     })
 
     const offStep = window.api.events.on(IPC_EVENTS.agentStep, (payload) => {
@@ -486,12 +528,14 @@ export function useAgentTabs() {
 
     return () => {
       offDelta()
+      offThinking()
+      offToolStream()
       offStep()
       offTask()
       offConfirm()
       if (deltaTimerRef.current !== null) window.clearTimeout(deltaTimerRef.current)
     }
-  }, [locate, updateTab, refreshHistory, flushDeltas, queueDelta])
+  }, [locate, updateTab, refreshHistory, flushDeltas, queueStream, queueToolStream])
 
   /**
    * 发送：按当前域派生 scope。

@@ -38,7 +38,7 @@ function summarizeArgs(args: Record<string, unknown>): string {
 }
 
 /** 一次工具调用的展示卡片：领域图标 + 工具名 + 参数摘要（悬停看完整参数）+ 状态，可展开查看参数与结果 */
-export function ToolCallCard({ step }: { step: AgentStep }) {
+export function ToolCallCard({ step, stream }: { step: AgentStep; stream?: string }) {
   const [open, setOpen] = useState(false)
   const status = STATUS_ICON[step.status]
   const StatusIcon = status.icon
@@ -64,6 +64,15 @@ export function ToolCallCard({ step }: { step: AgentStep }) {
         </span>
         <StatusIcon size={15} className={cn('ml-auto shrink-0', status.className)} />
       </button>
+      {/* 工具声明 stream 后，运行期间的实时输出直接展现在卡片里 */}
+      {stream && step.status === 'running' && (
+        <div className="border-t border-border px-3 py-2">
+          <p className="mb-1 text-xs font-medium text-muted-foreground">实时输出</p>
+          <pre className="max-h-48 overflow-auto whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
+            {stream}
+          </pre>
+        </div>
+      )}
       {open && (
         <div className="border-t border-border px-3 py-2">
           <p className="mb-1 text-xs font-medium text-muted-foreground">参数</p>

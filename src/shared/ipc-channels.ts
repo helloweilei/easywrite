@@ -145,6 +145,10 @@ export const IPC_EVENTS = {
   agentStep: 'agent:step',
   agentTask: 'agent:task',
   agentConfirm: 'agent:confirm',
+  /** 模型思考过程流式增量（reasoning_content），payload: { taskId, delta } */
+  agentThinking: 'agent:thinking',
+  /** 工具声明的专属流式输出，payload: { taskId, stepId, delta } */
+  agentToolStream: 'agent:toolStream',
   menuPopupChanged: 'window:menuPopupChanged',
   /** 知识图谱数据变更，payload: { projectId } */
   knowledgeGraphChanged: 'knowledgeGraph:changed',
