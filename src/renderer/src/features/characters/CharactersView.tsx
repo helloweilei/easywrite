@@ -132,6 +132,8 @@ export function CharactersView() {
                 enhanceLabel="AI 扩写该角色人设"
                 streamText={streams[character.id]}
                 onDelete={() => setDeleting(character)}
+                // 人设常是一大段文字：默认只显示前几行，按住展开查看全文
+                collapsible
               />
             ))}
           </div>

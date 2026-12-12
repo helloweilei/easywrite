@@ -19,12 +19,18 @@ interface EditableCardProps {
   enhanceLabel?: string
   /** 扩写中的流式文本：非空时替代正文实时滚动展示，让等待过程可见 */
   streamText?: string
+  /** 内容超过预览高度时折叠并给出展开/收起；默认关闭，短内容卡片保持紧凑 */
+  collapsible?: boolean
 }
+
+/** 折叠时正文预览的最大高度（px）：约 4 行（0.875rem 字号 × 1.5 行高） */
+const COLLAPSED_CONTENT_HEIGHT = 96
 
 /**
  * 只读优先的可编辑卡片：默认只读，显式「编辑」进入、保存/取消退出。
  * 删除只负责触发回调，实际二次确认由外层 ConfirmDialog 统一处理。
  * onEnhance 为可选的 AI 扩写入口，扩写期间按钮转菊花并禁用，防重复触发。
+ * collapsible 开启后，超长正文折叠到固定高度，由用户手动展开。
  */
 export function EditableCard({
   title,
@@ -35,13 +41,17 @@ export function EditableCard({
   onDelete,
   onEnhance,
   enhanceLabel = 'AI 扩写',
-  streamText
+  streamText,
+  collapsible = false
 }: EditableCardProps) {
   const [editing, setEditing] = useState(false)
   const [draftTitle, setDraftTitle] = useState(title)
   const [draftContent, setDraftContent] = useState(content)
   const [enhancing, setEnhancing] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+  const [contentOverflows, setContentOverflows] = useState(false)
   const streamRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
 
   // 外部数据变化（保存后、AI 扩写刷新等）时同步草稿，避免展示陈旧内容
   useEffect(() => {
@@ -54,6 +64,24 @@ export function EditableCard({
     const element = streamRef.current
     if (element) element.scrollTop = element.scrollHeight
   }, [streamText])
+
+  // 只有内容确实超出折叠高度时才显示「展开」；监听尺寸变化，窗口宽度会改变换行行数
+  useEffect(() => {
+    if (!collapsible || editing) {
+      setContentOverflows(false)
+      return
+    }
+    const element = contentRef.current
+    if (!element) {
+      setContentOverflows(false)
+      return
+    }
+    const measure = () => setContentOverflows(element.scrollHeight > COLLAPSED_CONTENT_HEIGHT + 1)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [collapsible, editing, content])
 
   const startEdit = () => {
     setDraftTitle(title)
@@ -153,9 +181,33 @@ export function EditableCard({
           <p className="mt-1 text-xs text-muted-foreground">AI 正在扩写…</p>
         </div>
       ) : (
-        <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-muted-foreground">
-          {content || '暂无内容，点击「编辑」补充'}
-        </p>
+        <div className="mt-2">
+          <div
+            ref={contentRef}
+            className="relative overflow-hidden"
+            // 折叠时限制高度，展开时自适应；展开与否只影响展示，不改数据
+            style={collapsible && !expanded ? { maxHeight: COLLAPSED_CONTENT_HEIGHT } : undefined}
+          >
+            <p className="whitespace-pre-wrap text-sm leading-6 text-muted-foreground">
+              {content || '暂无内容，点击「编辑」补充'}
+            </p>
+            {collapsible && !expanded && contentOverflows && (
+              <span className="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-card to-transparent" />
+            )}
+          </div>
+          {collapsible && contentOverflows && (
+            <div className="mt-1 flex justify-end">
+              <button
+                type="button"
+                title={expanded ? '收起正文预览' : '展开全部正文'}
+                className="text-xs text-muted-foreground transition-colors hover:text-foreground"
+                onClick={() => setExpanded((previous) => !previous)}
+              >
+                {expanded ? '收起' : '展开'}
+              </button>
+            </div>
+          )}
+        </div>
       )}
     </div>
   )
