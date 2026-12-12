@@ -3,6 +3,7 @@ import {
   streamChatWithTools,
   type AgentMessage,
   type AgentToolDefinition,
+  type ToolArgsDelta,
   type ToolCall
 } from '../llm/client'
 import type { ActiveModel } from '../db/model.repo'
@@ -10,8 +11,9 @@ import { extractJSON } from '../prompts'
 import { wrapReferenceData } from './prompt-guard'
 
 /**
- * 协议适配层：优先走原生 tool_calls，端点不支持时降级为 JSON ReAct 文本协议。
- * 降级状态由 runtime 记录到任务的 mode 字段，UI 据此标注「兼容模式」。
+ * 协议适配层：优先走原生 tool_calls，端点不支持时降级为文本 JSON 协议。
+ * 两种传输共享同一套语义：正文由 tool.text_output 输出、tool.finish 表示结束；
+ * 输出经 normalizeTurn 收敛后由 runtime 统一处理，不再各自维护结束规则。
  */
 
 export interface ParsedToolCall {
@@ -26,16 +28,42 @@ export interface AgentModelTurn {
 }
 
 /**
- * 显式结束工具名。根因约定：模型要结束任务必须调用它，把最终答复放在 answer 参数中，
- * 「输出纯文本」不再隐式等于「任务完成」——否则 runtime 只能靠措辞猜测文本是答复还是计划，
- * 而计划性措辞（「我先…」「我打算…」「接下来…」）永远枚举不完，必然漏判。
+ * 协议控制工具名：text_output 负责输出正文，finish 只表示任务结束。
+ * 两者都不进业务工具注册表，由 runtime 直接拦截处理。
  */
-export const FINISH_TOOL_NAME = 'task.finish'
+export const TEXT_OUTPUT_TOOL_NAME = 'tool.text_output'
+export const FINISH_TOOL_NAME = 'tool.finish'
+
+/** 读取协议工具文本参数；非字符串或空白一律视为未提供 */
+function readTextArgument(args: Record<string, unknown>): string {
+  return typeof args.text === 'string' ? args.text.trim() : ''
+}
 
 /**
- * finish 工具的 function calling 定义（native 模式追加进 tools 列表；不进业务工具注册表）。
- * answer 刻意只作为「收尾说明」：工具参数不会经过流式回调，把整段答复塞进参数会让界面
- * 长时间空白后一次性弹出；答复写在正文里才能逐字显示。
+ * text_output 的 function calling 定义：给用户看的正文一律走这里，
+ * 参数分片会被增量解析并逐字展示，因此正文长度不受限制。
+ */
+export function buildTextOutputToolDefinition(): AgentToolDefinition {
+  return {
+    type: 'function',
+    function: {
+      name: TEXT_OUTPUT_TOOL_NAME,
+      description:
+        '向用户输出正文。给用户的答复一律通过它输出（会逐字实时展示），可多次调用、按顺序拼接；任务结束前用它输出一两句收尾总结。不要用 tool.finish 的 text 代替它。',
+      parameters: {
+        type: 'object',
+        properties: {
+          text: { type: 'string', description: '要展示给用户的正文（支持 Markdown）' }
+        },
+        required: ['text']
+      }
+    }
+  }
+}
+
+/**
+ * finish 的 function calling 定义：只表示任务结束，参数完全可选、不参与结束判定。
+ * 正常流程是先用 text_output 输出答复再调用它；text 仅用于「答复只有一句话」的简写。
  */
 export function buildFinishToolDefinition(): AgentToolDefinition {
   return {
@@ -43,16 +71,23 @@ export function buildFinishToolDefinition(): AgentToolDefinition {
     function: {
       name: FINISH_TOOL_NAME,
       description:
-        '任务完成时调用此工具结束任务。给用户的答复必须写在回复正文中（会实时逐字展示），answer 只写一句简短收尾（如「以上是我的建议」），不要把长篇答复放进 answer。正文为空时任务不会结束，会被要求重写正文。',
+        '结束当前任务，只表示结束，不负责输出正文。正常流程：先用 tool.text_output 输出完整答复，再调用本工具（通常不带参数）。仅当答复只有一句话、不值得单独输出时，才用 text 参数携带它。',
       parameters: {
         type: 'object',
         properties: {
-          answer: { type: 'string', description: '一句话收尾说明（完整答复请写在正文里）' }
-        },
-        required: ['answer']
+          text: {
+            type: 'string',
+            description: '可选：仅用于答复只有一句话、且未调用 tool.text_output 时的简写'
+          }
+        }
       }
     }
   }
+}
+
+/** 两种模式共用的协议工具清单：native 追加进 tools 参数，react 写进协议说明 */
+export function buildProtocolToolDefinitions(): AgentToolDefinition[] {
+  return [buildTextOutputToolDefinition(), buildFinishToolDefinition()]
 }
 
 /** 解码 JSON 字符串里的一个转义序列；不完整或非法时返回 null（等更多分片） */
@@ -86,19 +121,16 @@ function decodeJsonEscape(text: string, index: number): { value: string; nextInd
 }
 
 /**
- * 从（可能仍不完整的）ReAct JSON 输出中提取 "final" 字段已生成的部分。
- * 降级模式靠它做到逐字显示：只有确认是最终答复（而不是工具调用 JSON）时才有值，
- * 返回 null 表示当前无法判断，调用方应继续等待下一段增量。
+ * 从（可能仍不完整的）JSON 文本中提取字符串字段当前已生成的值。
+ * 分片到达时转义序列可能被截断，此时只返回已确定的部分，等下一段继续解码；
+ * 字段不存在或值尚未开始时返回 null，调用方据此判断「还不能显示」。
  */
-export function extractStreamedFinal(raw: string): string | null {
+export function extractJsonStringField(raw: string, field: string): string | null {
   const text = raw.trimStart()
   if (!text.startsWith('{')) return null
-  const matched = /"final"\s*:\s*"/.exec(text)
+  const escapedField = field.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const matched = new RegExp(`"${escapedField}"\\s*:\\s*"`).exec(text)
   if (!matched) return null
-
-  // 先出现 "tool" 说明这是工具调用 JSON，即使参数里恰好带 final 也不能当正文播出去
-  const toolKey = /"tool"\s*:/.exec(text)
-  if (toolKey && toolKey.index < matched.index) return null
 
   let index = matched.index + matched[0].length
   let value = ''
@@ -117,6 +149,17 @@ export function extractStreamedFinal(raw: string): string | null {
     index += 1
   }
   return value
+}
+
+/**
+ * react 流式阶段判断当前 JSON 是否在调用协议文本工具。
+ * 只有 text_output / finish 的参数 text 才能当正文展示，
+ * 否则业务工具参数里的 text 字段会被误播到答复区。
+ */
+export function isProtocolTextTool(raw: string): boolean {
+  const matched = /"tool"\s*:\s*"([^"]*)"/.exec(raw)
+  if (!matched) return false
+  return matched[1] === TEXT_OUTPUT_TOOL_NAME || matched[1] === FINISH_TOOL_NAME
 }
 
 /**
@@ -320,7 +363,8 @@ export async function nativeTurn(
   tools: AgentToolDefinition[],
   signal: AbortSignal,
   onDelta: (delta: string) => void,
-  onReasoning?: (delta: string) => void
+  onReasoning?: (delta: string) => void,
+  onToolArgsDelta?: (delta: ToolArgsDelta) => void
 ): Promise<AgentModelTurn> {
   const { content, toolCalls } = await streamChatWithTools({
     ...model,
@@ -328,23 +372,53 @@ export async function nativeTurn(
     tools,
     signal,
     onDelta,
-    onReasoning
+    onReasoning,
+    onToolArgsDelta
   })
   return { content, toolCalls: parseToolCalls(toolCalls) }
 }
 
-/** 生成 React 降级模式的工具说明与输出格式指令（附加到系统提示） */
-export function buildReactInstruction(tools: AgentToolDefinition[]): string {
-  const toolList = tools
-    .map((t) => `- ${t.function.name}: ${t.function.description}\n  参数：${JSON.stringify(t.function.parameters)}`)
+/**
+ * 协议说明单源：业务系统提示只讲业务规则，与模式相关的「怎么输出、怎么结束」只在这里注入一次。
+ * native 与 react 的工具清单同源，避免两套描述漂移；协议工具（text_output / finish）也在其中。
+ */
+export function buildProtocolInstruction(
+  mode: 'native' | 'react',
+  tools: AgentToolDefinition[]
+): string {
+  const catalog = [...tools, ...buildProtocolToolDefinitions()]
+  const toolList = catalog
+    .map(
+      (tool) =>
+        `- ${tool.function.name}: ${tool.function.description}\n  参数：${JSON.stringify(tool.function.parameters)}`
+    )
     .join('\n')
+
+  if (mode === 'native') {
+    // 原生模式工具 schema 已在 tools 参数里，这里只列名字，避免同一份定义重复占上下文
+    const names = catalog.map((tool) => tool.function.name).join('、')
+    return [
+      '【输出约定】',
+      `可用工具：${names}`,
+      'tool.text_output 是给用户输出正文的唯一通道：任何答复都必须通过它输出（逐字实时展示，可多次调用、按顺序拼接）。',
+      'tool.finish 只表示任务结束，不负责输出正文：正常流程是先调用 tool.text_output 输出完整答复，再调用 tool.finish（通常不带参数）。',
+      '收尾约定：结束前先调用 tool.text_output 输出一两句简短总结（完成了什么、结果在哪里），再调用 tool.finish；总结只回顾结果，不要复述正文或原始 JSON。',
+      '仅当答复只有一句话、不值得单独输出时，才可以省略 tool.text_output，直接用 tool.finish 的 text 参数携带这句话。',
+      '回复正文（content）只写简短的决策说明，不要在这里写最终答复，也不要把计划写成正文后停下。'
+    ].join('\n\n')
+  }
+
   return [
     '当前端点不支持原生工具调用，你以文本 JSON 协议使用工具。',
-    `可用工具：\n${toolList || '（无）'}`,
-    '每轮你必须只输出一个 JSON 对象，二选一：',
-    '调用工具：{"thought":"为什么调用它、当前判断（会展示给用户）","tool":"工具名","arguments":{...}}',
-    '结束回答：{"thought":"你的思考","final":"给用户的答复"}',
-    'thought 会展示给用户：有需要解释的判断就写清目的与依据，没有则留空即可；不要只写「继续」「下一步」这类空话。'
+    `可用工具：\n${toolList}`,
+    '每轮只输出一个 JSON 对象，从以下三类中选一种：',
+    '调用业务工具：{"thought":"为什么调用它、当前判断（会展示给用户）","tool":"工具名","arguments":{...}}',
+    `输出正文：{"thought":"...","tool":"${TEXT_OUTPUT_TOOL_NAME}","arguments":{"text":"给用户的完整答复"}}（正文一律走这里）`,
+    `结束任务：{"tool":"${FINISH_TOOL_NAME}"}（只表示结束，通常不带参数；应先输出正文，再单独发一轮结束）`,
+    '不要把 tool.finish 的 text 当成主要答复通道：正常流程是 text_output 输出完整答复，再单独调用 tool.finish 结束。',
+    `收尾约定：结束前先发一轮 {"tool":"${TEXT_OUTPUT_TOOL_NAME}","arguments":{"text":"一两句简短总结"}}（完成了什么、结果在哪里），再发一轮 {"tool":"${FINISH_TOOL_NAME}"}；总结只回顾结果，不要复述正文或原始 JSON。`,
+    `仅当答复只有一句话、不值得单独输出时，才可用 {"tool":"${FINISH_TOOL_NAME}","arguments":{"text":"一句话答复"}} 一步结束。`,
+    'thought 会展示给用户：有需要解释的判断就写清目的与依据，没有则省略；不要只写「继续」「下一步」这类空话。'
   ].join('\n\n')
 }
 
@@ -361,7 +435,7 @@ function toPlainMessages(messages: AgentMessage[]): { role: 'system' | 'user' | 
   })
 }
 
-/** 解析 React 文本协议输出：{"tool":...} 或 {"final":...} */
+/** 解析 React 文本协议输出：{"tool":...}；{"final":...} 作为旧协议兼容 */
 export function parseReactResponse(text: string): AgentModelTurn {
   let obj: {
     thought?: string
@@ -372,7 +446,7 @@ export function parseReactResponse(text: string): AgentModelTurn {
   try {
     obj = extractJSON(text)
   } catch {
-    // 模型未按 JSON 协议输出（常见于输出被截断或直接作答）：把原文视作答复，任务不因此中断
+    // 模型未按 JSON 协议输出（常见于输出被截断或直接作答）：把原文视作说明，交给 runtime 兜底
     return { content: text, toolCalls: [] }
   }
   if (obj.tool) {
@@ -381,7 +455,77 @@ export function parseReactResponse(text: string): AgentModelTurn {
       toolCalls: [{ id: '', name: obj.tool, arguments: obj.arguments ?? {} }]
     }
   }
-  return { content: obj.final ?? text, toolCalls: [] }
+  // 旧协议的 {"final":...} 等价于「输出文本并结束」，兼容历史提示词残留，避免任务悬空
+  if (typeof obj.final === 'string') {
+    return {
+      content: obj.thought ?? '',
+      toolCalls: [
+        { id: '', name: TEXT_OUTPUT_TOOL_NAME, arguments: { text: obj.final } },
+        { id: '', name: FINISH_TOOL_NAME, arguments: {} }
+      ]
+    }
+  }
+  return { content: text, toolCalls: [] }
+}
+
+/** 一轮输出归并后的语义：说明、正文、业务调用、结束信号与未知工具各自独立 */
+export interface AgentTurn {
+  /** 决策说明（native 的 content / react 的 thought），只展示在过程区 */
+  thought: string
+  /** 通过 text_output 或 finish 的 text 参数产出的正文 */
+  text: string
+  /** finish 自身携带的文本；为空表示「结束了但没写收尾」，由 runtime 补固定提示 */
+  finishText: string
+  /** 业务工具调用（已剔除协议工具） */
+  toolCalls: ParsedToolCall[]
+  /** 是否调用了 finish：调用即结束，与是否携带参数无关 */
+  finished: boolean
+  /** 协议未识别的工具名：不执行也不结束，交给 runtime 回喂纠正 */
+  invalidTools: string[]
+}
+
+/**
+ * 把原生与文本两种传输的输出收敛成同一语义。
+ * 协议工具在这里被剥离：text_output 与 finish 的文本合并为正文，finish 只置结束标志；
+ * 未知工具既不执行也不当成答复，避免任务被静默结束。
+ */
+export function normalizeTurn(
+  turn: AgentModelTurn,
+  isKnownTool: (name: string) => boolean
+): AgentTurn {
+  const textParts: string[] = []
+  const toolCalls: ParsedToolCall[] = []
+  const invalidTools: string[] = []
+  let finishText = ''
+  let finished = false
+
+  for (const call of turn.toolCalls) {
+    if (call.name === FINISH_TOOL_NAME) {
+      finished = true
+      const text = readTextArgument(call.arguments)
+      if (text) {
+        finishText = text
+        textParts.push(text)
+      }
+      continue
+    }
+    if (call.name === TEXT_OUTPUT_TOOL_NAME) {
+      const text = readTextArgument(call.arguments)
+      if (text) textParts.push(text)
+      continue
+    }
+    if (isKnownTool(call.name)) toolCalls.push(call)
+    else invalidTools.push(call.name)
+  }
+
+  return {
+    thought: turn.content.trim(),
+    text: textParts.join(''),
+    finishText,
+    toolCalls,
+    finished,
+    invalidTools
+  }
 }
 
 /** 文本 ReAct 降级模式 */

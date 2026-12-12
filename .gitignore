@@ -6,3 +6,4 @@ dist/
 *.local
 .env
 .env.*
+.vitest-tmp/node-compile-cache/

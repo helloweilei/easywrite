@@ -20,22 +20,25 @@ import { buildToolDefinitions, getTool, type AgentTool, type AgentToolContext } 
 import { truncateToolResult } from './summary'
 import { shouldConfirm } from './policy'
 import {
-  buildFinishToolDefinition,
-  buildReactInstruction,
+  buildProtocolInstruction,
+  buildProtocolToolDefinitions,
+  extractJsonStringField,
   FINISH_TOOL_NAME,
+  isProtocolTextTool,
   isToolsUnsupportedError,
   looksLikeToolCallLeak,
   nativeTurn,
+  normalizeTurn,
   reactTurn,
+  stripProtocolMarkup,
+  TEXT_OUTPUT_TOOL_NAME,
   tryParseDsmlToolCalls,
   tryParseJsonToolCall,
   tryParseXmlToolCalls,
-  stripProtocolMarkup,
-  extractStreamedFinal,
   type AgentModelTurn,
   type ParsedToolCall
 } from './protocol'
-import type { AgentMessage } from '../llm/client'
+import type { AgentMessage, ToolArgsDelta } from '../llm/client'
 import { PROPOSAL_TOOL_NAME } from '@shared/types'
 import { buildHistoryMessages, HISTORY_MESSAGE_LIMIT } from './history'
 import type {
@@ -50,13 +53,11 @@ import type {
 const MAX_STEPS = 12
 // 全局向导没有作品上下文、只有方案卡一个工具，预算收紧到 4 步，防止空转烧 token
 const GLOBAL_MAX_STEPS = 4
-// 标记泄漏纠正重试上限：防止「纠正 -> 再泄漏」死循环
-const MAX_LEAK_RETRIES = 2
-// 「回复未包含函数调用」的提醒重试上限：超过则把最后一次文本作为最终答复兜底结束。
-// 显式结束约定下，不发起调用一律视为未完成——不再按措辞猜测文本是计划还是答复
-const MAX_PLAN_RETRIES = 2
-// 正文为空的 finish 重试上限：正文没有内容即视为未给出答复，与 answer 措辞无关
-const MAX_EMPTY_FINISH_RETRIES = 1
+// 「只输出文本、既没调用工具也没结束」的连续容忍次数：模型常先说明再行动，
+// 一次就判定结束会让任务停在计划阶段，给两次机会再兜底收尾
+const MAX_MISSING_FINISH_RETRIES = 2
+// finish 未携带文本时补在正文末尾的固定收尾语
+const FINISH_NOTICE = '当前任务已完成。'
 
 /** 进行中的任务：taskId -> AbortController，供 agent.stop 中止 */
 const registry = new Map<string, AbortController>()
@@ -225,23 +226,31 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
   // 全局域只注册方案卡工具：没有作品可读，@ 引用也无从解析；
   // Ask 模式再按 readOnly 过滤，写/删除工具连协议定义都不会下发给模型
   const tools = buildToolDefinitions(scope, { readOnly })
-  // finish 工具只出现在 native 模式的 tools 参数里（react 模式用 {"final":...} 显式结束，无需它）
-  const toolsWithFinish = [...tools, buildFinishToolDefinition()]
+  // 协议工具（text_output / finish）两种模式同源：native 追加进 tools，react 写进协议说明
+  const toolsWithProtocol = [...tools, ...buildProtocolToolDefinitions()]
   const { lines: targetLines } =
     scope === 'project' && projectId
       ? resolveTargets(projectId, goal, input.targets)
       : { lines: [] }
-  const systemPrompt =
+  const businessPrompt =
     scope === 'global' || !projectId
       ? buildGlobalWizardPrompt()
       : // 任务涉及角色（点名角色、人设/起名类需求）时自动追加「角色起名」技巧
         appendAutoNamingGuidance(buildAgentSystemPrompt(projectId, targetLines), projectId, goal)
+
+  /**
+   * 系统提示按模式注入协议说明：业务提示只讲业务规则，
+   * 降级时整体重建，避免同一上下文里同时存在 native 与 react 两套输出约定。
+   */
+  const buildSystemMessage = (currentMode: 'native' | 'react'): AgentMessage => ({
+    role: 'system',
+    content: [
+      readOnly ? `${businessPrompt}\n\n${ASK_MODE_GUARD}` : businessPrompt,
+      buildProtocolInstruction(currentMode, tools)
+    ].join('\n\n')
+  })
   const messages: AgentMessage[] = [
-    {
-      role: 'system',
-      // Ask 模式在系统提示里再讲一遍约束：工具清单已经过滤，这里防止模型「口头修改」
-      content: readOnly ? `${systemPrompt}\n\n${ASK_MODE_GUARD}` : systemPrompt
-    },
+    buildSystemMessage('native'),
     // 上下文顺序：系统提示 -> 历史轮次 -> 本轮输入
     ...historyMessages,
     { role: 'user', content: goal }
@@ -253,9 +262,12 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
   // 首次采用原生工具调用；端点不支持时降级为文本 ReAct，并回写任务 mode
   let mode: 'native' | 'react' = 'native'
   let stepCount = 0
-  let leakRetries = 0
-  let planRetries = 0
-  let emptyFinishRetries = 0
+  /** 未知工具回喂上限：避免模型反复调用不存在的工具 */
+  let invalidToolRetries = 0
+  /** 有输出但未结束的提醒上限：结构性判断，不看措辞 */
+  let missingFinishRetries = 0
+  /** 空轮重试上限：端点偶发空响应不应直接判失败 */
+  let emptyRetries = 0
   // 任务级信任范围：用户点「本任务内信任」后置为 write，后续 write 步骤跳过确认
   let trustScope: AgentTrustScope = 'none'
 
@@ -272,46 +284,72 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
         throw new Error(`已达单任务最大步数（${maxSteps}），请拆分为更小的任务`)
       }
 
-      // native 模式流式泄漏抑制：伪标记（DSML 等）一旦出现即停止广播，
-      // 避免 UI 把调用标记当正文流式显示。尾部暂缓广播是为覆盖跨分片的泄漏哨兵——
-      // 所有哨兵模式最长为 '</tool_result>'（14 字符），缓冲 16 字符可保证已广播内容不含标记残片
+      // 流式阶段的文本分流：
+      // - native：content 是决策说明（走思考区）；text_output / finish 的 arguments 分片
+      //   边到边增量解析 text 字段，走正文区
+      // - react：整段 JSON 里抽取 thought（说明）与 text（正文），工具调用参数不展示
       const STREAM_TAIL_HOLD = 16
-      let streamed = ''
-      let broadcastLength = 0
-      let leakSuppressed = false
-      // react 降级模式：原始输出是 JSON 协议，只有 "final" 字段的文本可以逐字展示
+      let thoughtBuffer = ''
+      let thoughtBroadcast = 0
       let reactRaw = ''
-      let reactBroadcastLength = 0
+      let answerBroadcast = 0
+      let leakSuppressed = false
+      // native 下每个 tool_call 已广播的正文长度，按 index 记录避免重复
+      const nativeAnswerLengths = new Map<number, number>()
+
+      /** 正文增量：react 单序列可直接按总长度切片 */
+      const broadcastAnswer = (text: string): void => {
+        if (text.length <= answerBroadcast) return
+        broadcast(IPC_EVENTS.agentDelta, {
+          taskId: task.id,
+          delta: text.slice(answerBroadcast)
+        })
+        answerBroadcast = text.length
+      }
+
+      /** 决策说明增量：与正文分区展示，避免两类文本混在一起 */
+      const pushThought = (text: string): void => {
+        if (text.length <= thoughtBroadcast) return
+        broadcast(IPC_EVENTS.agentThinking, {
+          taskId: task.id,
+          delta: text.slice(thoughtBroadcast)
+        })
+        thoughtBroadcast = text.length
+      }
       const onDelta = (delta: string): void => {
-        if (leakSuppressed) return
+        if (!delta) return
         if (mode === 'native') {
-          streamed += delta
-          if (looksLikeToolCallLeak(streamed)) {
+          // 说明文本同样做泄漏抑制，避免把伪标记当过程说明展示
+          thoughtBuffer += delta
+          if (looksLikeToolCallLeak(thoughtBuffer)) {
             leakSuppressed = true
             return
           }
-          const safeEnd = Math.max(0, streamed.length - STREAM_TAIL_HOLD)
-          if (safeEnd > broadcastLength) {
-            broadcast(IPC_EVENTS.agentDelta, {
-              taskId: task.id,
-              delta: streamed.slice(broadcastLength, safeEnd)
-            })
-            broadcastLength = safeEnd
-          }
+          pushThought(thoughtBuffer.slice(0, Math.max(0, thoughtBuffer.length - STREAM_TAIL_HOLD)))
           return
         }
-        // react：先确认是 {"final": ...} 的答复正文，再逐字广播；工具调用 JSON 一律不显示
+
         reactRaw += delta
-        const partial = extractStreamedFinal(reactRaw)
-        if (partial === null) return
-        const safeEnd = Math.max(0, partial.length - STREAM_TAIL_HOLD)
-        if (safeEnd > reactBroadcastLength) {
-          broadcast(IPC_EVENTS.agentDelta, {
-            taskId: task.id,
-            delta: partial.slice(reactBroadcastLength, safeEnd)
-          })
-          reactBroadcastLength = safeEnd
+        // 只有协议工具的 text 参数才算正文，业务工具参数里的 text 不能播出去
+        if (isProtocolTextTool(reactRaw)) {
+          const text = extractJsonStringField(reactRaw, 'text')
+          if (text !== null) {
+            broadcastAnswer(text.slice(0, Math.max(0, text.length - STREAM_TAIL_HOLD)))
+          }
         }
+        const thought = extractJsonStringField(reactRaw, 'thought')
+        if (thought !== null) pushThought(thought)
+      }
+
+      // native：工具参数分片到达即解析 text 字段，做到正文逐字展示
+      const onToolArgsDelta = (delta: ToolArgsDelta): void => {
+        if (delta.name !== TEXT_OUTPUT_TOOL_NAME && delta.name !== FINISH_TOOL_NAME) return
+        const text = extractJsonStringField(delta.arguments, 'text')
+        if (text === null) return
+        const shown = nativeAnswerLengths.get(delta.index) ?? 0
+        if (text.length <= shown) return
+        broadcast(IPC_EVENTS.agentDelta, { taskId: task.id, delta: text.slice(shown) })
+        nativeAnswerLengths.set(delta.index, text.length)
       }
 
       // 推理模型的思考过程单独广播，和正文/工具输出分开渲染
@@ -319,11 +357,19 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
         if (delta) broadcast(IPC_EVENTS.agentThinking, { taskId: task.id, delta })
       }
 
-      let turn: AgentModelTurn
+      let modelTurn: AgentModelTurn
       try {
-        turn =
+        modelTurn =
           mode === 'native'
-            ? await nativeTurn(model, messages, toolsWithFinish, controller.signal, onDelta, onReasoning)
+            ? await nativeTurn(
+                model,
+                messages,
+                toolsWithProtocol,
+                controller.signal,
+                onDelta,
+                onReasoning,
+                onToolArgsDelta
+              )
             : await reactTurn(model, messages, controller.signal, onDelta, onReasoning)
       } catch (err) {
         if (controller.signal.aborted) {
@@ -335,151 +381,116 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
         if (mode === 'native' && isToolsUnsupportedError(err)) {
           mode = 'react'
           agentRepo.updateTask(task.id, { mode: 'react' })
-          messages[0].content = `${messages[0].content ?? ''}\n\n${buildReactInstruction(tools)}`
+          // 整体重建系统提示：只保留业务规则与 react 协议，不再叠加第二套输出约定
+          messages[0] = buildSystemMessage('react')
           continue
         }
         throw err
       }
 
-      // 轮次结束且未泄漏：补播被暂缓的尾部，保证 UI 文本与模型完整输出一致
-      if (mode === 'native' && !leakSuppressed && streamed.length > broadcastLength) {
-        broadcast(IPC_EVENTS.agentDelta, {
-          taskId: task.id,
-          delta: streamed.slice(broadcastLength)
-        })
-        broadcastLength = streamed.length
-      }
-      // react：补齐 final 的末尾（暂缓的 STREAM_TAIL_HOLD 字符）
-      if (mode === 'react') {
-        const partial = extractStreamedFinal(reactRaw) ?? ''
-        if (partial.length > reactBroadcastLength) {
-          broadcast(IPC_EVENTS.agentDelta, {
-            taskId: task.id,
-            delta: partial.slice(reactBroadcastLength)
-          })
-          reactBroadcastLength = partial.length
+      // 补齐被暂缓的尾部：说明与正文各自补到完整长度
+      if (mode === 'native') {
+        if (!leakSuppressed && thoughtBuffer.length > thoughtBroadcast) pushThought(thoughtBuffer)
+      } else {
+        if (isProtocolTextTool(reactRaw)) {
+          const text = extractJsonStringField(reactRaw, 'text')
+          if (text !== null) broadcastAnswer(text)
         }
+        const thought = extractJsonStringField(reactRaw, 'thought')
+        if (thought !== null) pushThought(thought)
       }
 
-      // 无工具调用且给出结束语 -> 任务完成
-      if (turn.toolCalls.length === 0) {
-        // 部分模型把调用意图当普通文本输出（{"thought":...,"tool":...} JSON 形式）而非走 tool_calls：
-        // 解析成功就按真实调用继续执行，避免任务把 JSON 当最终答复提前结束
-        const jsonTurn = tryParseJsonToolCall(turn.content)
-        if (jsonTurn) turn = jsonTurn
+      // 异常格式的最后一道防线：部分模型把调用写成文本（JSON / XML / DSML 伪标记）而非走协议。
+      // 只在完全没有工具调用时尝试还原，避免把正常答复误判成调用
+      if (modelTurn.toolCalls.length === 0) {
+        const recovered =
+          tryParseJsonToolCall(modelTurn.content) ??
+          tryParseDsmlToolCalls(modelTurn.content) ??
+          tryParseXmlToolCalls(modelTurn.content)
+        if (recovered) modelTurn = recovered
       }
 
-      if (turn.toolCalls.length === 0 && looksLikeToolCallLeak(turn.content)) {
-        // 泄漏文本里往往带着完整调用意图（DSML / XML 两种伪标记形态），
-        // 直接解析成真实调用执行，避免反复纠正重试后把标记垃圾当最终答复结束任务
-        const dsmlTurn = tryParseDsmlToolCalls(turn.content)
-        if (dsmlTurn) {
-          turn = dsmlTurn
-        } else {
-          const xmlTurn = tryParseXmlToolCalls(turn.content)
-          if (xmlTurn) turn = xmlTurn
-        }
-      }
+      // 一轮输出归一化：协议工具被剥离，未知工具既不执行也不结束
+      const turn = normalizeTurn(
+        modelTurn,
+        (name) => getTool(name, scope, { readOnly }) !== undefined
+      )
 
-      // 显式结束拆分：finish 是结束信号，answer 参数即最终答复；
-      // 空 answer 视为无效结束，按「未发起调用」走提醒重试
-      const finishCall = turn.toolCalls.find((c) => c.name === FINISH_TOOL_NAME)
-      const finishAnswer =
-        finishCall && typeof finishCall.arguments.answer === 'string'
-          ? finishCall.arguments.answer.trim()
-          : ''
-      const businessCalls = turn.toolCalls.filter((c) => c.name !== FINISH_TOOL_NAME)
+      // 本轮通过 text_output / finish 产出的正文统一落库：流式已展示，这里保证刷新后可回看
+      if (turn.text) persistReply(turn.text)
 
-      // 降级模式只有 final 会流式展示：工具轮次里的 thought 在这里补播，
-      // 否则用户只看到一连串工具卡片，不知道每步的判断依据
-      if (mode === 'react' && businessCalls.length > 0) {
-        const thought = turn.content.trim()
-        if (thought) broadcast(IPC_EVENTS.agentDelta, { taskId: task.id, delta: thought })
-      }
-
-      // React 降级协议里 {"final": ...} 本身就是显式结束：直接作为最终答复，
-      // 不再走「未发起调用」的纠正重试（那会白跑两轮，同一个答复还会再出现一次）
-      if (mode === 'react' && businessCalls.length === 0 && !finishAnswer) {
-        const reactFinal = (extractStreamedFinal(turn.content) ?? '').trim()
-        if (reactFinal) {
-          const rest = reactFinal.slice(reactBroadcastLength)
-          if (rest) broadcast(IPC_EVENTS.agentDelta, { taskId: task.id, delta: rest })
-          reactBroadcastLength = reactFinal.length
-          messages.push({ role: 'assistant', content: reactFinal })
-          persistReply(reactFinal)
-          break
+      // 未知工具：既不执行也不结束，回喂可用工具列表；同一任务只纠正一次
+      if (turn.invalidTools.length > 0 && !turn.finished) {
+        if (invalidToolRetries >= 1) {
+          throw new Error(`模型反复调用不存在的工具（${turn.invalidTools.join('、')}），请重试`)
         }
-      }
-
-      if (businessCalls.length === 0 && !finishAnswer) {
-        // 模型可能把内部工具调用标记当文本输出（DSML 伪标记等）而非真正发起调用，
-        // 检测到时回喂纠正提示重试，避免把标记垃圾当作最终答复、任务就此「异常终止」
-        if (looksLikeToolCallLeak(turn.content) && leakRetries < MAX_LEAK_RETRIES) {
-          leakRetries += 1
-          // 回灌剥离后的文本而非原文：大块 <tool_result> 等标记反复注入上下文，
-          // 会让模型把标记当成「上下文里的正常格式」继续模仿，且迅速撑爆上下文
-          messages.push({
-            role: 'assistant',
-            content: stripProtocolMarkup(turn.content) || '（上一条回复为无效标记文本，已省略）'
-          })
-          messages.push({
-            role: 'user',
-            content:
-              '你的上一条回复包含了工具协议标记文本（工具调用或工具结果），这是不允许的。工具执行结果由系统返回，不要自行生成或复述；需要数据时请通过函数调用发起；任务完成时请调用 task.finish 工具给出最终答复。不要输出任何标记。'
-          })
-          continue
-        }
-        // 根因约定：不发起函数调用一律视为任务未完成，提醒其继续调用或用 task.finish 显式结束。
-        // 不按措辞猜测「是计划还是答复」——计划性表述枚举不完，措辞判断必然漏判
-        if (planRetries < MAX_PLAN_RETRIES) {
-          planRetries += 1
-          // 同样剥离协议标记再回灌：此分支的文本也可能混有 <system> 等伪造块
-          messages.push({
-            role: 'assistant',
-            content: stripProtocolMarkup(turn.content) || '（上一条回复无有效内容，已省略）'
-          })
-          messages.push({
-            role: 'user',
-            content:
-              '你的回复未包含函数调用，任务不会因此结束。如需继续，请立即发起下一步工具调用；如这就是给用户的答复，请把答复写在正文里并调用 task.finish（answer 只写一句收尾即可）。'
-          })
-          continue
-        }
-        // 重试耗尽仍带标记：剥离后取剩余正文兜底；若整段都是标记则判定失败，
-        // 宁可明确报错也不把协议垃圾当最终答复展示
-        const finalContent = looksLikeToolCallLeak(turn.content)
-          ? stripProtocolMarkup(turn.content)
-          : turn.content
-        if (!finalContent && looksLikeToolCallLeak(turn.content)) {
-          throw new Error('模型多次输出协议标记文本，未能给出有效答复，请重试或换个说法')
-        }
-        if (mode === 'react' && finalContent) {
-          // 已流式显示过的前缀不重复补发，避免答案接在自身后面
-          const rest =
-            finalContent.length > reactBroadcastLength ? finalContent.slice(reactBroadcastLength) : ''
-          if (rest) broadcast(IPC_EVENTS.agentDelta, { taskId: task.id, delta: rest })
-        }
-        messages.push({ role: 'assistant', content: finalContent || null })
-        persistReply(finalContent)
-        break
-      }
-
-      if (businessCalls.length > 0) {
-        // 记录本轮 assistant 消息（native 模式带上 tool_calls 供协议层回传；finish 不回传，它不是业务调用）
+        invalidToolRetries += 1
         messages.push({
           role: 'assistant',
-          content: turn.content || null,
+          // 没有说明时给空串而非 null：不带 tool_calls 的 assistant 消息 content 不能为 null
+          content: stripProtocolMarkup(turn.thought) || ''
+        })
+        messages.push({
+          role: 'user',
+          content: `不存在工具「${turn.invalidTools.join('、')}」。请只使用可用工具列表中的工具；任务完成时先用 ${TEXT_OUTPUT_TOOL_NAME} 输出一两句收尾总结，再调用 ${FINISH_TOOL_NAME} 结束。`
+        })
+        continue
+      }
+
+      // 本轮既没有业务工具也没有 finish：模型只输出了文本（常见于「先说明、下一步再调用」）。
+      // 不按措辞判断是否完成，只按结构给两次继续的机会；仍无动作才以已输出内容收尾。
+      if (turn.toolCalls.length === 0 && !turn.finished) {
+        const visible = (turn.text || turn.thought).trim()
+        if (!visible) {
+          // 端点偶发空响应不应直接判失败：重试一次，仍空才明确报错
+          if (emptyRetries >= 1) throw new Error('模型没有返回任何内容，请重试')
+          emptyRetries += 1
+          messages.push({
+            role: 'user',
+            content: `请继续：需要数据就调用相应工具；任务已完成就先用 ${TEXT_OUTPUT_TOOL_NAME} 输出一两句收尾总结（完成了什么、结果在哪里），再调用 ${FINISH_TOOL_NAME} 结束。`
+          })
+          continue
+        }
+        if (missingFinishRetries >= MAX_MISSING_FINISH_RETRIES) {
+          // 兜底：内容只出现在思考区时补播到正文区，避免用户看到「没有后续」
+          if (!turn.text) {
+            broadcast(IPC_EVENTS.agentDelta, { taskId: task.id, delta: visible })
+            persistReply(visible)
+          }
+          break
+        }
+        missingFinishRetries += 1
+        messages.push({
+          role: 'assistant',
+          content: stripProtocolMarkup(visible) || ''
+        })
+        messages.push({
+          role: 'user',
+          content: turn.text
+            ? `答复已通过 ${TEXT_OUTPUT_TOOL_NAME} 输出；如还需要收尾，可再补一两句总结，然后调用 ${FINISH_TOOL_NAME} 结束。`
+            : `请调用 ${TEXT_OUTPUT_TOOL_NAME} 输出给用户的完整答复或一两句收尾总结，再调用 ${FINISH_TOOL_NAME} 结束；如需数据，先调用相应工具。`
+        })
+        continue
+      }
+
+      if (turn.toolCalls.length > 0) {
+        // 有实际工具动作即视为进展：重置「连续只说不做」的计数
+        missingFinishRetries = 0
+        emptyRetries = 0
+        // 记录本轮 assistant 消息（native 带 tool_calls 供协议层回传；协议工具不在这里，不回传）
+        messages.push({
+          role: 'assistant',
+          // 原生消息只回传工具调用，不回传说明文本：模型看到自己写过「接下来做 X」，
+          // 容易认为 X 已经做过而停下；说明已通过思考区展示并单独落库
+          content: mode === 'native' ? null : turn.thought || null,
           ...(mode === 'native'
             ? {
-                tool_calls: businessCalls.map(toClientToolCall)
+                tool_calls: turn.toolCalls.map(toClientToolCall)
               }
             : {})
         })
-        // 这一步的决策说明也写入会话：刷新后仍能按「说明 → 工具卡片」的顺序回看
-        const narration = (looksLikeToolCallLeak(turn.content)
-          ? stripProtocolMarkup(turn.content)
-          : turn.content
-        ).trim()
+        // 决策说明写入会话：刷新后仍能按「说明 → 工具卡片」的顺序回看
+        const narration = stripProtocolMarkup(turn.thought).trim()
         if (narration) {
           conversationRepo.appendMessage({
             conversationId: conversation.id,
@@ -490,7 +501,7 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
       }
 
       // 逐个执行工具调用
-      for (const call of businessCalls) {
+      for (const call of turn.toolCalls) {
         stepCount += 1
         if (stepCount > maxSteps) {
           throw new Error(`已达单任务最大步数（${maxSteps}），请拆分为更小的任务`)
@@ -552,26 +563,21 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
         })
       }
 
-      if (finishAnswer) {
-        // 答复以正文为准：正文为空即没有实际答复，不把 answer 当作答复展示，
-        // 无论 answer 写的是中文收尾语、英文单词还是其他内容都一样判定
-        const bodyText = (
-          mode === 'native' ? streamed : (extractStreamedFinal(reactRaw) ?? '')
-        ).trim()
-        if (!bodyText) {
-          if (emptyFinishRetries < MAX_EMPTY_FINISH_RETRIES) {
-            emptyFinishRetries += 1
-            messages.push({
-              role: 'user',
-              content:
-                '你上一条回复只调用了 task.finish，正文为空，用户看不到任何实际答复。请把完整答复直接写在正文里（会实时展示），answer 只写一句收尾；写完后再调用 task.finish。'
-            })
-            continue
-          }
-          throw new Error('模型没有在正文中返回实际答复，请重试')
+      // finish 调用即结束，与是否携带参数无关：正文已在上方统一落库；
+      // 模型把答复写在说明里、没走 text_output 时补播到正文区，避免用户只看到思考过程
+      if (turn.finished) {
+        if (!turn.text && turn.thought) {
+          broadcast(IPC_EVENTS.agentDelta, { taskId: task.id, delta: turn.thought })
+          persistReply(turn.thought)
         }
-        messages.push({ role: 'assistant', content: bodyText })
-        persistReply(bodyText)
+        // finish 没有携带文本时固定补一句完成提示：正文区不会在收尾处戛然而止
+        if (!turn.finishText) {
+          broadcast(IPC_EVENTS.agentDelta, {
+            taskId: task.id,
+            delta: turn.text ? `\n\n${FINISH_NOTICE}` : FINISH_NOTICE
+          })
+          persistReply(FINISH_NOTICE)
+        }
         break
       }
     }

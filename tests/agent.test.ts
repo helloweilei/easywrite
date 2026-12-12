@@ -9,8 +9,10 @@ import {
   FINISH_TOOL_NAME,
   isToolsUnsupportedError,
   looksLikeToolCallLeak,
+  normalizeTurn,
   parseReactResponse,
   stripProtocolMarkup,
+  TEXT_OUTPUT_TOOL_NAME,
   tryParseDsmlToolCalls,
   tryParseJsonToolCall,
   tryParseXmlToolCalls
@@ -142,10 +144,19 @@ describe('parseReactResponse', () => {
     expect(turn.toolCalls[0].name).toBe('chapter.read')
   })
 
-  it('模型未按 JSON 输出时把原文当作答复，不抛错', () => {
+  it('模型未按 JSON 输出时把原文当作说明，不抛错', () => {
     const turn = parseReactResponse('第三章讲述了主角觉醒的过程。')
     expect(turn.toolCalls).toHaveLength(0)
     expect(turn.content).toContain('第三章讲述了')
+  })
+
+  it('旧协议 {"final":...} 兼容为「输出文本 + 结束」两个调用', () => {
+    const turn = parseReactResponse('{"thought":"总结","final":"三个方向"}')
+    expect(turn.content).toBe('总结')
+    expect(turn.toolCalls.map((call) => call.name)).toEqual([
+      TEXT_OUTPUT_TOOL_NAME,
+      FINISH_TOOL_NAME
+    ])
   })
 })
 
@@ -263,13 +274,78 @@ describe('stripProtocolMarkup', () => {
 })
 
 describe('buildFinishToolDefinition', () => {
-  it('finish 工具名固定且 answer 为必填参数', () => {
+  it('finish 工具名固定，调用即结束，不要求任何参数', () => {
     const definition = buildFinishToolDefinition()
     expect(definition.function.name).toBe(FINISH_TOOL_NAME)
-    expect(definition.function.parameters.required).toEqual(['answer'])
+    expect(definition.function.parameters.required).toBeUndefined()
   })
 
-  it('描述明确正文为空时任务不会结束', () => {
-    expect(buildFinishToolDefinition().function.description).toContain('正文为空')
+  it('参数只保留可选的 text，用于一步输出并结束', () => {
+    const properties = buildFinishToolDefinition().function.parameters.properties as Record<
+      string,
+      unknown
+    >
+    expect(Object.keys(properties)).toEqual(['text'])
+  })
+})
+
+describe('normalizeTurn', () => {
+  const isKnownTool = (name: string): boolean => name === 'chapter.read'
+
+  const turnOf = (calls: { id: string; name: string; arguments: Record<string, unknown> }[], content = '') =>
+    normalizeTurn({ content, toolCalls: calls }, isKnownTool)
+
+  it('text_output 的文本进入正文，finish 只置结束标志', () => {
+    const turn = turnOf(
+      [
+        { id: '1', name: TEXT_OUTPUT_TOOL_NAME, arguments: { text: '第三章讲的是觉醒。' } },
+        { id: '2', name: FINISH_TOOL_NAME, arguments: {} }
+      ],
+      '先看一下第三章'
+    )
+    expect(turn.text).toBe('第三章讲的是觉醒。')
+    expect(turn.finished).toBe(true)
+    expect(turn.finishText).toBe('')
+    expect(turn.thought).toBe('先看一下第三章')
+    expect(turn.toolCalls).toHaveLength(0)
+  })
+
+  it('finish 不带任何参数也算结束', () => {
+    const turn = turnOf([{ id: '1', name: FINISH_TOOL_NAME, arguments: {} }])
+    expect(turn.finished).toBe(true)
+    expect(turn.text).toBe('')
+    expect(turn.finishText).toBe('')
+  })
+
+  it('finish 的 text 参数可作为一步输出并结束', () => {
+    const turn = turnOf([{ id: '1', name: FINISH_TOOL_NAME, arguments: { text: '答复' } }])
+    expect(turn.finished).toBe(true)
+    expect(turn.text).toBe('答复')
+    expect(turn.finishText).toBe('答复')
+  })
+
+  it('多次 text_output 按调用顺序拼接', () => {
+    const turn = turnOf([
+      { id: '1', name: TEXT_OUTPUT_TOOL_NAME, arguments: { text: '第一段' } },
+      { id: '2', name: TEXT_OUTPUT_TOOL_NAME, arguments: { text: '第二段' } }
+    ])
+    expect(turn.text).toBe('第一段第二段')
+  })
+
+  it('旧名 task.finish 属于未知工具，既不出结果也不结束任务', () => {
+    const turn = turnOf([{ id: '1', name: 'task.finish', arguments: { answer: '收尾' } }])
+    expect(turn.finished).toBe(false)
+    expect(turn.toolCalls).toHaveLength(0)
+    expect(turn.invalidTools).toEqual(['task.finish'])
+  })
+
+  it('业务工具保留，协议工具剥离', () => {
+    const turn = turnOf([
+      { id: '1', name: 'chapter.read', arguments: { chapterId: 'c1' } },
+      { id: '2', name: TEXT_OUTPUT_TOOL_NAME, arguments: { text: '说明' } }
+    ])
+    expect(turn.toolCalls.map((call) => call.name)).toEqual(['chapter.read'])
+    expect(turn.text).toBe('说明')
+    expect(turn.finished).toBe(false)
   })
 })

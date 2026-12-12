@@ -172,9 +172,17 @@ interface StreamDelta {
   }>
 }
 
+/** 工具参数分片：name 为已累积的工具名，arguments 为已累积的参数字符串 */
+export interface ToolArgsDelta {
+  index: number
+  name: string
+  arguments: string
+}
+
 /**
  * 带工具调用的流式对话：解析 delta.tool_calls（按 index 聚合 arguments 分片），
- * 文本增量经 onDelta 转发，最终返回完整文本与全部工具调用。
+ * 文本增量经 onDelta 转发，工具参数增量经 onToolArgsDelta 转发（供上层做增量解析），
+ * 最终返回完整文本与全部工具调用。
  * 端点不支持 tools 时（HTTP 4xx）直接抛错，由上层协议层降级为文本 ReAct。
  */
 export async function streamChatWithTools(options: {
@@ -187,6 +195,7 @@ export async function streamChatWithTools(options: {
   signal?: AbortSignal
   onDelta?: (delta: string) => void
   onReasoning?: (delta: string) => void
+  onToolArgsDelta?: (delta: ToolArgsDelta) => void
 }): Promise<StreamChatWithToolsResult> {
   const {
     baseUrl,
@@ -197,7 +206,8 @@ export async function streamChatWithTools(options: {
     tools,
     signal,
     onDelta,
-    onReasoning
+    onReasoning,
+    onToolArgsDelta
   } = options
 
   const body: Record<string, unknown> = { model, messages, temperature, stream: true }
@@ -243,6 +253,8 @@ export async function streamChatWithTools(options: {
       if (call.function?.name) acc.name += call.function.name
       if (call.function?.arguments) acc.arguments += call.function.arguments
       byIndex.set(index, acc)
+      // 逐片回调：上层据此增量解析 text_output 的文本并实时展示
+      onToolArgsDelta?.({ index, name: acc.name, arguments: acc.arguments })
     }
   }
 
