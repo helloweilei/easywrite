@@ -269,7 +269,7 @@ export interface AgentChangePreview {
   diff: { type: 'added' | 'removed' | 'context'; text: string }[]
 }
 
-/** 用户输入中的 @ 引用解析结果（@第3章 / @选中 / @第3章第2段 / @卷1 / @节点:<id>） */
+/** 用户输入中的 @ 引用解析结果（@第3章 / @选中 / @选段:3:120-180 / @第3章第2段 / @卷1 / @节点:<id>） */
 export interface AgentTarget {
   kind: 'chapter' | 'range' | 'paragraph' | 'volume' | 'node'
   chapterId?: string
@@ -304,8 +304,8 @@ export interface ArchivedConversation extends Conversation {
   projectName: string
 }
 
-/** 会话消息的角色：user/assistant 为对话，tool 为一次工具调用的结果留痕 */
-export type ConversationMessageRole = 'user' | 'assistant' | 'tool'
+/** 会话消息的角色：user/assistant 为对话，tool 为工具结果留痕，thinking 为模型思考过程 */
+export type ConversationMessageRole = 'user' | 'assistant' | 'tool' | 'thinking'
 
 /** 消息里记录的工具调用（arguments 为 JSON 字符串，便于原样回放） */
 export interface ConversationToolCall {
@@ -327,6 +327,19 @@ export interface ConversationToolResult {
   summary: string
 }
 
+/** 用户引用的一段原文：token 与输入里的引用标记一一对应 */
+export interface AgentReferenceSnippet {
+  /** 输入中的引用 token（如 @选段:1:182-276） */
+  token: string
+  chapterId: string
+  /** 章节展示序号（1 起） */
+  chapterNumber: number
+  start: number
+  end: number
+  /** 引用时的原文，供提示词直接使用与悬停展示，避免模型再次检索 */
+  text: string
+}
+
 /** 持久化的会话消息：刷新/切换会话后可还原时间线 */
 export interface ConversationMessage {
   id: string
@@ -335,6 +348,8 @@ export interface ConversationMessage {
   content: string
   toolCalls: ConversationToolCall[] | null
   toolResults: ConversationToolResult[] | null
+  /** 用户消息携带的引用原文（thinking / tool 消息为 null） */
+  references: AgentReferenceSnippet[] | null
   createdAt: string
 }
 

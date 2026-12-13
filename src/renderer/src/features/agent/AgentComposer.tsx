@@ -21,11 +21,10 @@ import {
 import { cn } from '@renderer/lib/utils'
 import type { AgentMode } from '@shared/types'
 import {
-  splitAgentReferenceText,
-  type AgentReference,
-  type AgentReferenceGroup,
-  type AgentReferenceKindId
-} from './agent-references'
+  selectionReferenceLabel,
+  splitAgentReferenceText
+} from '@shared/agent-reference-token'
+import type { AgentReference, AgentReferenceGroup, AgentReferenceKindId } from './agent-references'
 
 interface AgentComposerProps {
   /** 无可用项目或正在提交时禁用输入 */
@@ -44,6 +43,8 @@ interface AgentComposerProps {
   inputRef?: RefObject<HTMLDivElement>
   /** 两级 @ 引用候选：先选类型（章节/卷），再选具体条目 */
   referenceGroups: AgentReferenceGroup[]
+  /** 引用 token -> 原文：选区 chip 悬停时展示完整内容 */
+  referenceTexts: Record<string, string>
   /**
    * @ 引用是否可用：全局向导没有作品可引用，
    * 关闭时按钮置灰、手打 @ 也不弹候选（否则用户点了只会得到空列表）。
@@ -124,12 +125,14 @@ function readTextBeforeCaret(root: HTMLElement): string {
 }
 
 /** 创建一个内联引用 chip：contenteditable=false，内部带删除热区 */
-function createChip(reference: AgentReference): HTMLElement {
+function createChip(reference: AgentReference, text?: string): HTMLElement {
   const chip = document.createElement('span')
   chip.dataset.ref = reference.insert
   chip.contentEditable = 'false'
   chip.className = CHIP_CLASS
   chip.textContent = reference.label
+  // 选区引用带原文时，悬停展示完整内容（原生 title 在可编辑区内稳定可用）
+  if (text) chip.title = text
   const remove = document.createElement('span')
   remove.dataset.refRemove = 'true'
   remove.className = CHIP_REMOVE_CLASS
@@ -150,6 +153,7 @@ export function AgentComposer({
   onStop,
   inputRef,
   referenceGroups,
+  referenceTexts,
   referencesEnabled = true,
   placeholder = "提问或输入'/'快捷命令",
   mode,
@@ -211,11 +215,16 @@ export function AgentComposer({
         editor.appendChild(document.createTextNode(segment.text))
         continue
       }
-      const label = items.find((item) => item.insert === segment.text)?.label ?? segment.text.slice(1)
-      editor.appendChild(createChip({ label, insert: segment.text }))
+      const label =
+        items.find((item) => item.insert === segment.text)?.label ??
+        selectionReferenceLabel(segment.text) ??
+        segment.text.slice(1)
+      editor.appendChild(
+        createChip({ label, insert: segment.text }, referenceTexts[segment.text])
+      )
     }
     setMention(null)
-  }, [value, editorRef])
+  }, [value, editorRef, referenceTexts])
 
   const activeKind =
     mention?.stage === 'item' && mention.kind

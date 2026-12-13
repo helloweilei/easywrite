@@ -20,9 +20,13 @@ interface LayoutState {
   setChatWidth: (width: number) => void
   composerHeight: number
   setComposerHeight: (height: number) => void
+  /** 右侧 Agent 面板是否展开：正文「添加到对话」需要面板可见才能看到引用结果 */
+  chatOpen: boolean
+  setChatOpen: (open: boolean) => void
+  toggleChat: () => void
 }
 
-/** 布局偏好（聊天面板宽度 / 输入区高度），持久化到 localStorage */
+/** 布局偏好（聊天面板宽度 / 输入区高度），持久化到 localStorage；展开状态不持久化 */
 export const useLayoutStore = create<LayoutState>()(
   persist(
     (set) => ({
@@ -30,8 +34,17 @@ export const useLayoutStore = create<LayoutState>()(
       setChatWidth: (width) => set({ chatWidth: clamp(width, CHAT_MIN_WIDTH, CHAT_MAX_WIDTH) }),
       composerHeight: COMPOSER_DEFAULT_HEIGHT,
       setComposerHeight: (height) =>
-        set({ composerHeight: clamp(height, COMPOSER_MIN_HEIGHT, COMPOSER_MAX_HEIGHT) })
+        set({ composerHeight: clamp(height, COMPOSER_MIN_HEIGHT, COMPOSER_MAX_HEIGHT) }),
+      chatOpen: true,
+      setChatOpen: (open) => set({ chatOpen: open }),
+      toggleChat: () => set((state) => ({ chatOpen: !state.chatOpen }))
     }),
-    { name: 'easywrite-layout' }
+    {
+      name: 'easywrite-layout',
+      partialize: (state) => ({
+        chatWidth: state.chatWidth,
+        composerHeight: state.composerHeight
+      })
+    }
   )
 )

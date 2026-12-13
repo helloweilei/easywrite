@@ -40,6 +40,8 @@ export interface AgentTab {
   loading: boolean
   /** 运行模式：craft 可修改作品，ask 只读问答（禁止任何修改） */
   mode: AgentMode
+  /** 输入区引用 token -> 原文：仅在本次会话内使用，供 chip 悬停展示 */
+  referenceTexts: Record<string, string>
 }
 
 /** 一个域下的会话组：全局域与每个项目各一套，切换域只换显示 */
@@ -118,7 +120,8 @@ export function createBlankTab(): AgentTab {
     confirm: null,
     loading: false,
     // 默认 Craft：与旧行为一致，用户可切到 Ask 只读问答
-    mode: 'craft'
+    mode: 'craft',
+    referenceTexts: {}
   }
 }
 
@@ -181,10 +184,34 @@ function toToolItem(message: ConversationMessage, seq: number): SessionItem {
 
 /** 持久化消息 -> 面板时间线条目 */
 function toSessionItems(messages: ConversationMessage[]): SessionItem[] {
-  return messages.map((message, index) => {
-    if (message.role === 'tool') return toToolItem(message, index)
-    return { kind: 'message', id: message.id, role: message.role, content: message.content }
+  const items: SessionItem[] = []
+  messages.forEach((message, index) => {
+    if (message.role === 'tool') {
+      items.push(toToolItem(message, index))
+      return
+    }
+    if (message.role === 'thinking') {
+      // 连续思考与实时流一致合并成一个块，避免重试轮次在历史里散成多个折叠框
+      const previous = items[items.length - 1]
+      if (previous?.kind === 'thinking') {
+        items[items.length - 1] = {
+          ...previous,
+          content: `${previous.content}\n\n${message.content}`
+        }
+        return
+      }
+      items.push({ kind: 'thinking', id: message.id, content: message.content })
+      return
+    }
+    items.push({
+      kind: 'message',
+      id: message.id,
+      role: message.role,
+      content: message.content,
+      references: message.references
+    })
   })
+  return items
 }
 
 export function useAgentTabs() {
@@ -564,6 +591,10 @@ export function useAgentTabs() {
       }
 
       const appendUser = options?.appendUser ?? true
+      // 本次输入里仍在使用的引用原文：先挂到本地消息上，发送后还能悬停查看
+      const references = Object.entries(tab.referenceTexts)
+        .filter(([token]) => goal.includes(token))
+        .map(([token, text]) => ({ token, text }))
       pendingRef.current = { scopeKey: key, tabKey: tab.key }
       updateTab(key, tab.key, (current) => ({
         ...current,
@@ -571,7 +602,13 @@ export function useAgentTabs() {
           appendUser || current.items.length === 0
             ? [
                 ...current.items,
-                { kind: 'message', id: crypto.randomUUID(), role: 'user', content: goal }
+                {
+                  kind: 'message',
+                  id: crypto.randomUUID(),
+                  role: 'user',
+                  content: goal,
+                  references
+                }
               ]
             : current.items,
         error: null,
@@ -631,6 +668,21 @@ export function useAgentTabs() {
       const tab = activeTabRef.current
       if (!tab) return
       updateTab(key, tab.key, (current) => ({ ...current, draft: value }))
+    },
+    [updateTab]
+  )
+
+  /** 记录引用 token 对应的原文：输入区 chip 悬停时展示，不写入消息（消息的原文由主进程落库） */
+  const rememberReferences = useCallback(
+    (texts: Record<string, string>): void => {
+      if (Object.keys(texts).length === 0) return
+      const key = scopeKeyRef.current
+      const tab = activeTabRef.current
+      if (!tab) return
+      updateTab(key, tab.key, (current) => ({
+        ...current,
+        referenceTexts: { ...current.referenceTexts, ...texts }
+      }))
     },
     [updateTab]
   )
@@ -860,6 +912,7 @@ export function useAgentTabs() {
     refreshHistory,
     setMode,
     setDraft,
+    rememberReferences,
     send,
     retry,
     stop,

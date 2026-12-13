@@ -11,6 +11,8 @@ import {
   DialogTitle
 } from '@renderer/components/ui/dialog'
 import { MarkdownContent } from '@renderer/components/ui/markdown-content'
+import { ThinkingTrace } from '@renderer/components/ui/thinking-trace'
+import { splitAgentReferenceText } from '@shared/agent-reference-token'
 import { cn } from '@renderer/lib/utils'
 import { unwrap } from '@renderer/lib/ipc'
 import { toast } from '@renderer/store/toast'
@@ -34,6 +36,11 @@ function formatTime(iso: string): string {
  * 归档后消息只用于回看，不再参与续聊，因此不渲染确认卡等交互元素。
  */
 function ArchivedMessage({ message }: { message: ConversationMessage }) {
+  if (message.role === 'thinking') {
+    // 与对话面板一致：历史思考过程仍以折叠块呈现，而不是普通气泡
+    return <ThinkingTrace content={message.content} />
+  }
+
   if (message.role === 'tool') {
     const tool = message.toolResults?.[0]?.tool ?? message.toolCalls?.[0]?.name ?? '工具'
     return (
@@ -47,6 +54,8 @@ function ArchivedMessage({ message }: { message: ConversationMessage }) {
   }
 
   const isUser = message.role === 'user'
+  // 用户消息里的引用 token 渲染成 chip，悬停显示随消息保存的原文
+  const referenceTexts = new Map((message.references ?? []).map((item) => [item.token, item.text]))
   return (
     <div className={cn('flex', isUser ? 'justify-end' : 'justify-start')}>
       <div
@@ -56,7 +65,21 @@ function ArchivedMessage({ message }: { message: ConversationMessage }) {
         )}
       >
         {isUser ? (
-          <p className="whitespace-pre-wrap break-words">{message.content}</p>
+          <p className="whitespace-pre-wrap break-words">
+            {splitAgentReferenceText(message.content).map((segment, index) =>
+              segment.isReference ? (
+                <span
+                  key={index}
+                  title={referenceTexts.get(segment.text)}
+                  className="mx-0.5 whitespace-nowrap rounded bg-primary-foreground/20 px-1 py-0.5 text-[11px] font-medium"
+                >
+                  {segment.label}
+                </span>
+              ) : (
+                <span key={index}>{segment.text}</span>
+              )
+            )}
+          </p>
         ) : (
           <MarkdownContent content={message.content} />
         )}

@@ -349,3 +349,21 @@ describe('normalizeTurn', () => {
     expect(turn.finished).toBe(false)
   })
 })
+
+describe('normalizeTurn：finish 与 text_output 的正文', () => {
+  it('finish 的 text 与 text_output 的正文按调用顺序输出，内容相近也不做去重', () => {
+    const turn = normalizeTurn(
+      {
+        content: '',
+        toolCalls: [
+          { id: '1', name: TEXT_OUTPUT_TOOL_NAME, arguments: { text: '已完成第三章的对话补充。' } },
+          { id: '2', name: FINISH_TOOL_NAME, arguments: { text: '已补充第三章的对话。' } }
+        ]
+      },
+      (name) => name === 'chapter.read'
+    )
+    expect(turn.text).toBe('已完成第三章的对话补充。已补充第三章的对话。')
+    expect(turn.finishText).toBe('已补充第三章的对话。')
+    expect(turn.finished).toBe(true)
+  })
+})

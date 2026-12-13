@@ -1,9 +1,10 @@
 import { createFingerprint } from './fingerprint'
-import type { AgentTarget } from '@shared/types'
+import { createAgentReferencePattern } from '@shared/agent-reference-token'
+import type { AgentReferenceSnippet, AgentTarget } from '@shared/types'
 
 /**
  * @ 引用的定位与解析（纯函数，便于单测）。
- * 支持语法：@第3章 / @3 / @第3章第2段 / @卷1 / @节点:<id> / @选中
+ * 支持语法：@第3章 / @3 / @第3章第2段 / @卷1 / @节点:<id> / @选中 / @选段:3:120-180
  * 只做「文本 → 结构化目标」的换算，不读写数据库；章节正文由调用方按需加载后传入。
  */
 
@@ -15,8 +16,24 @@ export interface BookSnapshot {
   selection?: { chapterId: string; start: number; end: number } | null
 }
 
-const REFERENCE_PATTERN =
-  /@(?:节点[:：]\s*([0-9a-fA-F-]{36})|卷\s*(\d+)|第\s*(\d+)\s*章(?:\s*第\s*(\d+)\s*段)?|选中|(\d+))/g
+/**
+ * 章节列表 + 需要正文的展示序号 -> 解析快照。
+ * @ 引用里的章节序号从 1 开始，而库内 order 从 0 开始：
+ * 第 N 章对应排序后的第 N 条（下标 N-1），不能直接用 order 命中。
+ */
+export function selectChapterContent(
+  chapters: { id: string; title: string; order: number }[],
+  orders: Set<number>,
+  loadContent: (chapterId: string) => string | undefined
+): BookSnapshot['chapters'] {
+  return [...chapters]
+    .sort((left, right) => left.order - right.order)
+    .map((chapter, index) => {
+      if (!orders.has(index + 1)) return { ...chapter }
+      const content = loadContent(chapter.id)
+      return content === undefined ? { ...chapter } : { ...chapter, content }
+    })
+}
 
 /** 计算第 index 段（1 起）在正文中的字符区间与该段文本；空行分段与设计文档一致 */
 function locateParagraph(
@@ -85,8 +102,18 @@ function dedupe(targets: AgentTarget[]): AgentTarget[] {
 export function parseAgentTargets(text: string, book: BookSnapshot): AgentTarget[] {
   const targets: AgentTarget[] = []
 
-  for (const match of text.matchAll(REFERENCE_PATTERN)) {
-    const [, nodeId, volumeOrder, chapterOrder, paragraphOrder, bareOrder] = match
+  for (const match of text.matchAll(createAgentReferencePattern())) {
+    const [
+      ,
+      nodeId,
+      volumeOrder,
+      chapterOrder,
+      paragraphOrder,
+      rangeOrder,
+      rangeStart,
+      rangeEnd,
+      bareOrder
+    ] = match
 
     if (nodeId) {
       const node = book.nodes.find((item) => item.id.toLowerCase() === nodeId.toLowerCase())
@@ -101,6 +128,30 @@ export function parseAgentTargets(text: string, book: BookSnapshot): AgentTarget
         .sort((left, right) => left.order - right.order)
       const volume = volumes[Number(volumeOrder) - 1]
       if (volume) targets.push({ kind: 'volume', nodeId: volume.id })
+      continue
+    }
+
+    if (rangeOrder) {
+      const chapter = findChapter(book, Number(rangeOrder))
+      if (!chapter) continue
+      const start = Number(rangeStart)
+      // 越界或反向区间说明选区已失效：退化为整章引用，避免指向错误片段
+      const limit = chapter.content?.length
+      const end = limit === undefined ? Number(rangeEnd) : Math.min(Number(rangeEnd), limit)
+      if (end <= start) {
+        targets.push({ kind: 'chapter', chapterId: chapter.id })
+        continue
+      }
+      targets.push({
+        kind: 'range',
+        chapterId: chapter.id,
+        start,
+        end,
+        // 写工具校验的是整章指纹：随定位结果一起给出，模型不必为了拿指纹再读一遍全章
+        ...(chapter.content !== undefined
+          ? { fingerprint: createFingerprint(chapter.content) }
+          : {})
+      })
       continue
     }
 
@@ -146,6 +197,46 @@ export function parseAgentTargets(text: string, book: BookSnapshot): AgentTarget
   return dedupe(targets)
 }
 
+/**
+ * 收集输入里选区引用（@选段）对应的原文，供消息落库与提示词直接使用。
+ * 依赖快照里这些章节已加载正文（collectReferencedChapterOrders 会带上选区章号）；
+ * 正文缺失或区间失效时跳过，避免把错误片段记进消息。
+ */
+export function collectSelectionReferences(
+  text: string,
+  book: BookSnapshot
+): AgentReferenceSnippet[] {
+  const references: AgentReferenceSnippet[] = []
+  const seen = new Set<string>()
+
+  for (const match of text.matchAll(createAgentReferencePattern())) {
+    const rangeOrder = match[5]
+    if (!rangeOrder) continue
+    const chapter = findChapter(book, Number(rangeOrder))
+    if (!chapter?.content) continue
+
+    const start = Number(match[6])
+    const end = Math.min(Number(match[7]), chapter.content.length)
+    if (end <= start) continue
+
+    const token = match[0]
+    const key = `${token}:${start}-${end}`
+    if (seen.has(key)) continue
+    seen.add(key)
+
+    references.push({
+      token,
+      chapterId: chapter.id,
+      chapterNumber: Number(rangeOrder),
+      start,
+      end,
+      text: chapter.content.slice(start, end)
+    })
+  }
+
+  return references
+}
+
 /** 把解析结果渲染成系统提示里的「已定位引用」清单，供模型直接使用 id 与区间 */
 export function describeAgentTargets(targets: AgentTarget[], book: BookSnapshot): string[] {
   const chapterOf = (chapterId?: string): BookSnapshot['chapters'][number] | undefined =>
@@ -169,7 +260,14 @@ export function describeAgentTargets(targets: AgentTarget[], book: BookSnapshot)
       return `- ${position} 第 ${target.start}-${target.end} 字符区间（段落引用）`
     }
     if (target.kind === 'range') {
-      return `- ${position} 当前选区 ${target.start}-${target.end} 字符`
+      // 引用原文随定位结果一起给出：模型不必再整章检索一遍；指纹供直接写入时校验
+      const quoted =
+        chapter?.content && target.start !== undefined && target.end !== undefined
+          ? chapter.content.slice(target.start, target.end)
+          : ''
+      return `- ${position} 第 ${target.start}-${target.end} 字符区间（选区引用${
+        target.fingerprint ? `，fingerprint=${target.fingerprint}` : ''
+      }）${quoted ? `，原文如下，可直接使用：\n${quoted}` : ''}`
     }
     return `- ${position} 整章${target.fingerprint ? `（fingerprint=${target.fingerprint}）` : ''}`
   })
@@ -181,8 +279,9 @@ export function describeAgentTargets(targets: AgentTarget[], book: BookSnapshot)
  */
 export function collectReferencedChapterOrders(text: string): number[] {
   const orders = new Set<number>()
-  for (const match of text.matchAll(REFERENCE_PATTERN)) {
-    const order = Number(match[3] ?? match[5])
+  for (const match of text.matchAll(createAgentReferencePattern())) {
+    // 分组顺序：章节序号 / 段落序号 / 选区章号 / 纯数字简写
+    const order = Number(match[3] ?? match[5] ?? match[8])
     if (order > 0) orders.add(order)
   }
   return [...orders]

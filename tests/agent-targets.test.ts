@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   collectReferencedChapterOrders,
+  collectSelectionReferences,
   describeAgentTargets,
   parseAgentTargets,
+  selectChapterContent,
   type BookSnapshot
 } from '../src/main/agent/targets'
 import { createFingerprint } from '../src/main/agent/fingerprint'
@@ -67,6 +69,22 @@ describe('parseAgentTargets', () => {
     expect(parseAgentTargets('压缩 @选中', BOOK)).toEqual([])
   })
 
+  it('选区引用按章节序号与字符区间定位', () => {
+    expect(parseAgentTargets('改一下 @选段:3:12-40', BOOK)).toEqual([
+      { kind: 'range', chapterId: 'c3', start: 12, end: 40 }
+    ])
+  })
+
+  it('选区引用在已加载正文时附带整章指纹并裁剪越界区间', () => {
+    const [target] = parseAgentTargets('@选段:1:7-999', BOOK)
+    expect(target).toMatchObject({ kind: 'range', chapterId: 'c1', start: 7, end: 12 })
+    expect(target.fingerprint).toBe(createFingerprint('第一段内容\n\n第二段内容'))
+  })
+
+  it('空区间退化为整章引用', () => {
+    expect(parseAgentTargets('@选段:3:12-12', BOOK)).toEqual([{ kind: 'chapter', chapterId: 'c3' }])
+  })
+
   it('无正文时段落引用退化为整章引用', () => {
     expect(parseAgentTargets('@第2章第1段', BOOK)).toEqual([{ kind: 'chapter', chapterId: 'c2' }])
   })
@@ -84,10 +102,71 @@ describe('describeAgentTargets', () => {
     expect(lines[0]).toContain('chapterId=c1')
     expect(lines[0]).toContain('7-12')
   })
+
+  it('选区引用把原文一并交给模型，避免再次检索', () => {
+    const lines = describeAgentTargets(parseAgentTargets('@选段:1:7-12', BOOK), BOOK)
+    expect(lines[0]).toContain('选区引用')
+    expect(lines[0]).toContain('第二段内容')
+  })
+})
+
+describe('selectChapterContent', () => {
+  it('按展示序号（1 起）决定加载哪几章正文', () => {
+    const chapters = [
+      { id: 'c1', title: '开端', order: 0 },
+      { id: 'c2', title: '发展', order: 1 }
+    ]
+    const loaded: string[] = []
+    const result = selectChapterContent(chapters, new Set([2]), (chapterId) => {
+      loaded.push(chapterId)
+      return `${chapterId} 正文`
+    })
+    expect(loaded).toEqual(['c2'])
+    expect(result[0].content).toBeUndefined()
+    expect(result[1].content).toBe('c2 正文')
+  })
+
+  it('正文读取失败时该章保持无正文', () => {
+    const [chapter] = selectChapterContent(
+      [{ id: 'c1', title: '开端', order: 0 }],
+      new Set([1]),
+      () => undefined
+    )
+    expect(chapter.content).toBeUndefined()
+  })
+})
+
+describe('collectSelectionReferences', () => {
+  it('把选区 token 还原成章内原文与定位信息', () => {
+    expect(collectSelectionReferences('改一下 @选段:1:7-12', BOOK)).toEqual([
+      {
+        token: '@选段:1:7-12',
+        chapterId: 'c1',
+        chapterNumber: 1,
+        start: 7,
+        end: 12,
+        text: '第二段内容'
+      }
+    ])
+  })
+
+  it('正文未加载、区间越界或为空时不记录', () => {
+    expect(collectSelectionReferences('@选段:3:0-5', BOOK)).toEqual([])
+    expect(collectSelectionReferences('@选段:1:12-12', BOOK)).toEqual([])
+  })
+
+  it('重复引用只记录一次', () => {
+    const references = collectSelectionReferences('@选段:1:7-12 与 @选段:1:7-12', BOOK)
+    expect(references).toHaveLength(1)
+  })
 })
 
 describe('collectReferencedChapterOrders', () => {
   it('收集被提到的章节序号并去重', () => {
     expect(collectReferencedChapterOrders('@第3章 与 @1、@3')).toEqual([3, 1])
+  })
+
+  it('选区引用也计入需要加载正文的章节', () => {
+    expect(collectReferencedChapterOrders('@选段:2:0-3')).toEqual([2])
   })
 })

@@ -18,6 +18,7 @@ function message(
     content,
     toolCalls: null,
     toolResults: null,
+    references: null,
     createdAt: new Date(2026, 0, 1, 0, 0, index).toISOString()
   }
 }
@@ -47,6 +48,37 @@ describe('buildHistoryMessages', () => {
       { role: 'user', content: '读一下第三章' },
       { role: 'assistant', content: '第三章讲主角进城。' }
     ])
+  })
+
+  it('思考过程只用于回看，不回喂模型', () => {
+    const history = buildHistoryMessages([
+      message('user', '把这段改流畅', 0),
+      message('thinking', '用户引用了一段正文，需要先确认上下文。', 1),
+      message('assistant', '已改写完成。', 2)
+    ])
+    expect(history).toEqual([
+      { role: 'user', content: '把这段改流畅' },
+      { role: 'assistant', content: '已改写完成。' }
+    ])
+  })
+
+  it('随消息保存的引用原文一并回喂，避免模型重新检索', () => {
+    const quoted: ConversationMessage = {
+      ...message('user', '把 @选段:1:7-12 改流畅', 0),
+      references: [
+        {
+          token: '@选段:1:7-12',
+          chapterId: 'c1',
+          chapterNumber: 1,
+          start: 7,
+          end: 12,
+          text: '第二段内容'
+        }
+      ]
+    }
+    const [first] = buildHistoryMessages([quoted])
+    expect(first.content).toContain('@选段:1:7-12')
+    expect(first.content).toContain('第二段内容')
   })
 
   it('单条超长历史按上限截断并标注省略', () => {

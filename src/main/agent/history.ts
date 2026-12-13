@@ -3,8 +3,9 @@ import type { ConversationMessage } from '@shared/types'
 
 /**
  * 续接会话时回喂模型的历史上下文：
- * 只保留 user / assistant 文本。tool 消息缺少配对的 assistant.tool_calls，
- * 直接回喂会让多数 OpenAI 兼容端点报协议错误；工具结论已经体现在随后的答复里。
+ * 只保留 user / assistant 文本（thinking 属于内部过程，不回喂）。
+ * tool 消息缺少配对的 assistant.tool_calls，直接回喂会让多数 OpenAI 兼容端点报协议错误；
+ * 工具结论已经体现在随后的答复里。用户消息的引用原文随消息一并回喂，避免再次检索。
  */
 
 /** 回喂的历史条数上限（按「最近优先」取） */
@@ -21,6 +22,16 @@ function clampContent(content: string): string {
 }
 
 /**
+ * 把随消息保存的引用原文附在用户消息后。
+ * 续接会话时模型仍能直接看到当时引用的片段，不必为了指代「刚才那段」再检索一遍。
+ */
+function withReferences(message: ConversationMessage): string {
+  if (!message.references?.length) return message.content
+  const quoted = message.references.map((item) => `${item.token} 原文：\n${item.text}`).join('\n\n')
+  return `${message.content}\n\n${quoted}`
+}
+
+/**
  * 把持久化的会话消息转换为回喂模型的历史上下文（纯函数，便于单测）。
  * 从最近一条往前取，确保「我选第三个」这类近期指代一定在窗口内；
  * 至少保留最近一条有效消息，即使它本身超过总预算。
@@ -34,7 +45,7 @@ export function buildHistoryMessages(
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]
     if (message.role !== 'user' && message.role !== 'assistant') continue
-    const content = message.content.trim()
+    const content = withReferences(message).trim()
     if (!content) continue
 
     const clamped = clampContent(content)

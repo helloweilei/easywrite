@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { createPortal } from 'react-dom'
 import {
   Archive,
   Bot,
-  Brain,
   Check,
   ChevronDown,
   Compass,
@@ -28,23 +28,23 @@ import {
 } from '@renderer/components/ui/dropdown-menu'
 import { COMPOSER_MIN_HEIGHT, useLayoutStore } from '@renderer/store/layout'
 import { useAppStore } from '@renderer/store/app'
+import { useAgentComposeStore } from '@renderer/store/agent-compose'
+import { toast } from '@renderer/store/toast'
 import { useProjectFormStore, type ProjectPrefill } from '@renderer/store/project-form'
 import { cn } from '@renderer/lib/utils'
 import { IPC_EVENTS } from '@shared/ipc-channels'
 import type { Conversation } from '@shared/types'
 import { useAgentTabs, type AgentTab } from './hooks/use-agent-tabs'
-import type { SessionItem } from './session-item'
+import type { SessionItem, SessionReferenceText } from './session-item'
 import { AgentComposer } from './AgentComposer'
 import { GuideCard } from './GuideCard'
 import { MarkdownContent } from '@renderer/components/ui/markdown-content'
+import { ThinkingTrace } from '@renderer/components/ui/thinking-trace'
 import { ConfirmDiffCard } from './ConfirmDiffCard'
 import { ProposalCard } from './ProposalCard'
 import { ToolCallCard } from './ToolCallCard'
-import {
-  loadAgentReferenceGroups,
-  splitAgentReferenceText,
-  type AgentReferenceGroup
-} from './agent-references'
+import { splitAgentReferenceText } from '@shared/agent-reference-token'
+import { loadAgentReferenceGroups, type AgentReferenceGroup } from './agent-references'
 
 /** 面板空态提示 */
 function EmptyHint({ children }: { children: string }) {
@@ -75,23 +75,116 @@ function RunningHint({ items }: { items: SessionItem[] }) {
   )
 }
 
-/** 消息正文：@ 引用（@第3章 / @卷1）渲染成 chip，与普通文字区分 */
-function MessageText({ content, onPrimary }: { content: string; onPrimary?: boolean }) {
+/** 悬停卡宽度与最大高度：够放一个完整段落，超长内容在卡片内滚动 */
+const REFERENCE_CARD_WIDTH = 320
+const REFERENCE_CARD_MAX_HEIGHT = 256
+
+/**
+ * 引用 chip：气泡里只显示标签，悬停时浮出引用原文。
+ * 原文随用户消息落库，历史会话打开后同样可以查看。
+ */
+function ReferenceChip({
+  label,
+  text,
+  onPrimary
+}: {
+  label: string
+  text: string | null
+  onPrimary?: boolean
+}) {
+  const [anchor, setAnchor] = useState<{ left: number; top: number; above: boolean } | null>(null)
+  const closeTimer = useRef<number | null>(null)
+
+  const cancelClose = (): void => {
+    if (closeTimer.current === null) return
+    window.clearTimeout(closeTimer.current)
+    closeTimer.current = null
+  }
+
+  // 指针从 chip 移到卡片时留一点缓冲，避免卡片因 mouseleave 立刻消失
+  const scheduleClose = (): void => {
+    cancelClose()
+    closeTimer.current = window.setTimeout(() => setAnchor(null), 120)
+  }
+
+  useEffect(() => cancelClose, [])
+
+  const show = (element: HTMLElement): void => {
+    if (!text) return
+    cancelClose()
+    const rect = element.getBoundingClientRect()
+    const above = rect.top > REFERENCE_CARD_MAX_HEIGHT + 24
+    setAnchor({
+      left: Math.max(8, Math.min(rect.left, window.innerWidth - REFERENCE_CARD_WIDTH - 8)),
+      top: above ? rect.top - 6 : rect.bottom + 6,
+      above
+    })
+  }
+
+  return (
+    <>
+      <span
+        onMouseEnter={(event) => show(event.currentTarget)}
+        onMouseLeave={scheduleClose}
+        className={cn(
+          'mx-0.5 whitespace-nowrap rounded px-1 py-0.5 text-[11px] font-medium',
+          onPrimary
+            ? 'bg-primary-foreground/20 text-primary-foreground'
+            : 'bg-accent text-accent-foreground',
+          text && 'cursor-help'
+        )}
+      >
+        {label}
+      </span>
+      {anchor &&
+        text &&
+        createPortal(
+          <div
+            style={{
+              left: anchor.left,
+              top: anchor.top,
+              width: REFERENCE_CARD_WIDTH,
+              maxHeight: REFERENCE_CARD_MAX_HEIGHT,
+              transform: anchor.above ? 'translateY(-100%)' : undefined
+            }}
+            onMouseEnter={cancelClose}
+            onMouseLeave={scheduleClose}
+            className="fixed z-50 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-border bg-popover px-2.5 py-2 text-xs leading-relaxed text-popover-foreground shadow-lg"
+          >
+            {text}
+          </div>,
+          document.body
+        )}
+    </>
+  )
+}
+
+/** 消息正文：@ 引用渲染成 chip，有原文时悬停展示完整引用内容 */
+function MessageText({
+  content,
+  references,
+  onPrimary
+}: {
+  content: string
+  references?: SessionReferenceText[] | null
+  onPrimary?: boolean
+}) {
+  // 同一 token 可能重复出现，Map 查找即可
+  const referenceTexts = useMemo(
+    () => new Map((references ?? []).map((item) => [item.token, item.text])),
+    [references]
+  )
+
   return (
     <>
       {splitAgentReferenceText(content).map((segment, index) =>
         segment.isReference ? (
-          <span
+          <ReferenceChip
             key={index}
-            className={cn(
-              'mx-0.5 whitespace-nowrap rounded px-1 py-0.5 text-[11px] font-medium',
-              onPrimary
-                ? 'bg-primary-foreground/20 text-primary-foreground'
-                : 'bg-accent text-accent-foreground'
-            )}
-          >
-            {segment.text}
-          </span>
+            label={segment.label}
+            text={referenceTexts.get(segment.text) ?? null}
+            onPrimary={onPrimary}
+          />
         ) : (
           <span key={index}>{segment.text}</span>
         )
@@ -101,7 +194,15 @@ function MessageText({ content, onPrimary }: { content: string; onPrimary?: bool
 }
 
 /** 用户消息：右对齐气泡，悬停显示「重新编辑 / 复制」操作 */
-function UserMessage({ content, onEdit }: { content: string; onEdit: (content: string) => void }) {
+function UserMessage({
+  content,
+  references,
+  onEdit
+}: {
+  content: string
+  references?: SessionReferenceText[] | null
+  onEdit: (content: string, references?: SessionReferenceText[] | null) => void
+}) {
   const [copied, setCopied] = useState(false)
 
   const copy = async (): Promise<void> => {
@@ -118,14 +219,14 @@ function UserMessage({ content, onEdit }: { content: string; onEdit: (content: s
     // 工具条骑跨气泡上缘：自带不透明底板与描边，不与气泡文字混叠，悬停时才出现
     <div className="group relative flex justify-end">
       <div className="max-w-[85%] whitespace-pre-wrap rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground">
-        <MessageText content={content} onPrimary />
+        <MessageText content={content} references={references} onPrimary />
       </div>
       <div className="absolute top-[50%] translate-y-[-50%] right-1 z-10 flex gap-0.5 rounded-md border border-border bg-popover p-0.5 opacity-0 shadow-md transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
         <Button
           variant="ghost"
           size="icon"
           title="重新编辑"
-          onClick={() => onEdit(content)}
+          onClick={() => onEdit(content, references)}
           className="h-5 w-5 rounded"
         >
           <Pencil size={12} />
@@ -199,38 +300,6 @@ function ToolTrace({ item }: { item: Extract<SessionItem, { kind: 'tool' }> }) {
 }
 
 /**
- * 模型思考过程：默认展开实时滚动，用户可折叠。
- * 只在当前会话内展示，不写入会话历史（重开会话不会再出现）。
- */
-function ThinkingTrace({ content }: { content: string }) {
-  const [open, setOpen] = useState(true)
-  return (
-    <div className="rounded-lg border border-dashed border-border bg-muted/30">
-      <button
-        type="button"
-        onClick={() => setOpen((value) => !value)}
-        className="flex w-full items-center gap-2 px-3 py-1.5 text-left"
-      >
-        <Brain size={14} className="shrink-0 text-muted-foreground" />
-        <span className="text-xs font-medium text-muted-foreground">思考过程</span>
-        <ChevronDown
-          size={14}
-          className={cn(
-            'ml-auto shrink-0 text-muted-foreground transition-transform',
-            open && 'rotate-180'
-          )}
-        />
-      </button>
-      {open && (
-        <pre className="max-h-60 overflow-auto whitespace-pre-wrap border-t border-dashed border-border px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-          {content}
-        </pre>
-      )}
-    </div>
-  )
-}
-
-/**
  * 判断正文是否是「原始工具数据」：整体为 JSON 对象/数组，
  * 或形如 `chapter.read: {...}`。这类内容折叠展示，不铺满消息区。
  */
@@ -253,7 +322,7 @@ function SessionItemView({
   onRefreshProposal
 }: {
   item: SessionItem
-  onEdit: (content: string) => void
+  onEdit: (content: string, references?: SessionReferenceText[] | null) => void
   onCreateProject: (prefill: ProjectPrefill) => void
   onRefreshProposal: () => void
 }) {
@@ -277,7 +346,9 @@ function SessionItemView({
   }
   if (item.kind === 'step') return <ToolCallCard step={item.step} stream={item.stream} />
   if (item.kind === 'tool') return <ToolTrace item={item} />
-  if (item.role === 'user') return <UserMessage content={item.content} onEdit={onEdit} />
+  if (item.role === 'user') {
+    return <UserMessage content={item.content} references={item.references} onEdit={onEdit} />
+  }
   // 模型偶尔把工具参数/结果当正文输出，这类原始 JSON 折叠成卡片而不是铺满消息区
   if (isRawToolPayload(item.content)) {
     return (
@@ -502,6 +573,9 @@ export function AgentPanel() {
   const setComposerHeight = useLayoutStore((s) => s.setComposerHeight)
   const projectId = useAppStore((s) => s.projectId)
   const setView = useAppStore((s) => s.setView)
+  // 正文右键「添加到对话」的待并入引用：面板挂载/更新时取走
+  const pendingReferences = useAgentComposeStore((s) => s.pendingReferences)
+  const takeReferences = useAgentComposeStore((s) => s.takeReferences)
   // 向导的「直接新建作品 / 用此方案新建」复用首页的新建作品弹窗
   const openCreateProject = useProjectFormStore((s) => s.openCreate)
   const {
@@ -522,6 +596,7 @@ export function AgentPanel() {
     refreshHistory,
     setMode,
     setDraft,
+    rememberReferences,
     send,
     retry,
     stop,
@@ -614,13 +689,43 @@ export function AgentPanel() {
     return items
   })()
 
-  // 重新编辑：把历史消息回填到当前会话输入框并聚焦
+  // 重新编辑：把历史消息回填到当前会话输入框并聚焦；引用原文一并带回，chip 仍可悬停
   const inputRef = useRef<HTMLDivElement>(null)
-  const editMessage = (content: string): void => {
+  const editMessage = (content: string, references?: SessionReferenceText[] | null): void => {
+    if (references?.length) {
+      rememberReferences(Object.fromEntries(references.map((item) => [item.token, item.text])))
+    }
     setDraft(content)
     // 草稿写回后输入区会重建 DOM，聚焦放到下一帧，避免刚设好的标签立即失焦
     requestAnimationFrame(() => inputRef.current?.focus())
   }
+
+  /**
+   * 并入正文区加入的引用：已在草稿里的同一片段直接丢弃，
+   * 同时记下原文供 chip 悬停展示；追加后把光标放到末尾，方便接着描述要求。
+   */
+  useEffect(() => {
+    if (pendingReferences.length === 0 || !activeTab) return
+    const additions = takeReferences().filter((item) => !activeTab.draft.includes(item.token))
+    if (additions.length === 0) return
+
+    const draft = activeTab.draft.trimEnd()
+    setDraft([draft, ...additions.map((item) => item.token)].filter(Boolean).join(' ') + ' ')
+    rememberReferences(Object.fromEntries(additions.map((item) => [item.token, item.text])))
+    toast.success('已添加到对话引用')
+
+    requestAnimationFrame(() => {
+      const editor = inputRef.current
+      if (!editor) return
+      editor.focus()
+      const range = document.createRange()
+      range.selectNodeContents(editor)
+      range.collapse(false)
+      const selection = window.getSelection()
+      selection?.removeAllRanges()
+      selection?.addRange(range)
+    })
+  }, [pendingReferences, activeTab, setDraft, rememberReferences, takeReferences])
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const items = activeTab?.items ?? []
@@ -823,6 +928,7 @@ export function AgentPanel() {
         onSend={send}
         onStop={stop}
         referenceGroups={referenceGroups}
+        referenceTexts={activeTab?.referenceTexts ?? {}}
         // 全局向导没有作品可引用：@ 按钮置灰并提示（D2）
         referencesEnabled={!isGlobal}
         placeholder={

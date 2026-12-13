@@ -1,5 +1,8 @@
 import { useAppStore } from '@renderer/store/app'
+import { useLayoutStore } from '@renderer/store/layout'
+import { useAgentComposeStore } from '@renderer/store/agent-compose'
 import { countWords } from '@renderer/lib/format'
+import { buildSelectionReferenceToken } from '@shared/agent-reference-token'
 import { PipelineLink } from '@renderer/features/pipeline/PipelineLink'
 import { ChapterList } from './ChapterList'
 import { ChapterHeader } from './ChapterHeader'
@@ -9,6 +12,7 @@ import { ChapterEditor } from './ChapterEditor'
 import { EditorStatusBar } from './EditorStatusBar'
 import { ContextPanel } from './ContextPanel'
 import { VersionHistoryDialog } from './VersionHistoryDialog'
+import type { TextSelection } from './chapter-types'
 import {
   ContinueChapterDialog,
   GenerateChapterDialog,
@@ -26,6 +30,21 @@ export function ChapterWorkspace() {
   const projectId = useAppStore((state) => state.projectId)
   const { chapter, editor, generation, panels } = useChapterWorkspace(projectId)
   const settings = generation.settings
+  const pushAgentReference = useAgentComposeStore((state) => state.pushReference)
+  const setChatOpen = useLayoutStore((state) => state.setChatOpen)
+
+  /**
+   * 正文右键「添加到对话」：把章节序号、字符区间与原文一起交给 Agent 面板。
+   * 原文用于悬停展示，并随消息落库供模型直接使用，避免再次整章检索。
+   */
+  const addSelectionToConversation = (range: TextSelection): void => {
+    if (chapter.currentNumber <= 0) return
+    pushAgentReference({
+      token: buildSelectionReferenceToken(chapter.currentNumber, range.start, range.end),
+      text: chapter.content.slice(range.start, range.end)
+    })
+    setChatOpen(true)
+  }
 
   return (
     <div className="flex h-full">
@@ -90,11 +109,11 @@ export function ChapterWorkspace() {
               <ChapterEditor
                 content={chapter.content}
                 editing={chapter.editing}
-                selection={editor.selectionRange}
                 readOnly={generation.streaming}
                 containerRef={editor.containerRef}
                 onContentChange={chapter.setContent}
                 onSelectionChange={editor.selectText}
+                onAddToConversation={addSelectionToConversation}
               />
 
               {/* 编辑器底部状态栏：选区状态与章字数，仅在写作（编辑）态显示 */}

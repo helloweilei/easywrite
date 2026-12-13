@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { getDatabase } from './index'
 import type {
+  AgentReferenceSnippet,
   ArchivedConversation,
   Conversation,
   ConversationMessage,
@@ -35,6 +36,8 @@ interface MessageRow {
   content: string
   tool_calls: string | null
   tool_results: string | null
+  /** 引用原文（列名避开 SQL 保留字 references） */
+  reference_snippets: string | null
   created_at: string
 }
 
@@ -62,6 +65,9 @@ function toMessage(row: MessageRow): ConversationMessage {
     content: row.content,
     toolCalls: row.tool_calls ? parseJSON<ConversationToolCall[]>(row.tool_calls) : null,
     toolResults: row.tool_results ? parseJSON<ConversationToolResult[]>(row.tool_results) : null,
+    references: row.reference_snippets
+      ? parseJSON<AgentReferenceSnippet[]>(row.reference_snippets)
+      : null,
     createdAt: row.created_at
   }
 }
@@ -218,6 +224,7 @@ export function appendMessage(input: {
   content: string
   toolCalls?: ConversationToolCall[] | null
   toolResults?: ConversationToolResult[] | null
+  references?: AgentReferenceSnippet[] | null
 }): ConversationMessage {
   const now = new Date().toISOString()
   const row: MessageRow = {
@@ -227,12 +234,13 @@ export function appendMessage(input: {
     content: input.content,
     tool_calls: input.toolCalls?.length ? stringifyJSON(input.toolCalls) : null,
     tool_results: input.toolResults?.length ? stringifyJSON(input.toolResults) : null,
+    reference_snippets: input.references?.length ? stringifyJSON(input.references) : null,
     created_at: now
   }
   const db = getDatabase()
   db.prepare(
-    `INSERT INTO message (id, conversation_id, role, content, tool_calls, tool_results, created_at)
-     VALUES (@id, @conversation_id, @role, @content, @tool_calls, @tool_results, @created_at)`
+    `INSERT INTO message (id, conversation_id, role, content, tool_calls, tool_results, reference_snippets, created_at)
+     VALUES (@id, @conversation_id, @role, @content, @tool_calls, @tool_results, @reference_snippets, @created_at)`
   ).run(row)
   db.prepare('UPDATE conversation SET updated_at = ? WHERE id = ?').run(now, input.conversationId)
   return toMessage(row)

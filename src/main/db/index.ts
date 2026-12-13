@@ -127,14 +127,15 @@ CREATE TABLE IF NOT EXISTS conversation (
 CREATE INDEX IF NOT EXISTS idx_conversation_project
   ON conversation (project_id, updated_at DESC);
 
--- 消息（含工具调用与工具结果，便于回看与重放）
+-- 消息（含工具调用、工具结果与引用原文，便于回看与重放）
 CREATE TABLE IF NOT EXISTS message (
   id              TEXT PRIMARY KEY,
   conversation_id TEXT NOT NULL,
-  role            TEXT NOT NULL,              -- user / assistant / tool
+  role            TEXT NOT NULL,              -- user / assistant / tool / thinking
   content         TEXT NOT NULL DEFAULT '',
   tool_calls      TEXT,                       -- JSON: [{ id, name, arguments }]
   tool_results    TEXT,                       -- JSON: [{ toolCallId, ok, summary }]
+  reference_snippets TEXT,                    -- JSON: [{ token, chapterId, start, end, text }]
   created_at      TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_message_conversation
@@ -268,6 +269,9 @@ export function getDatabase(): Database.Database {
   // 会话域：旧库的会话一律归为 project 域，全局会话（创作向导）由新版本写入
   ensureColumn(db, 'conversation', 'scope', "TEXT NOT NULL DEFAULT 'project'")
   ensureColumn(db, 'agent_task', 'scope', "TEXT NOT NULL DEFAULT 'project'")
+  // 引用原文：用户消息随存选区片段，历史回看时可悬停查看完整内容。
+  // 列名避开 SQL 保留字 references（否则 INSERT 的列名会被当成外键语法）
+  ensureColumn(db, 'message', 'reference_snippets', 'TEXT')
   db.exec('CREATE INDEX IF NOT EXISTS idx_conversation_archived ON conversation (archived_at DESC)')
   db.exec('CREATE INDEX IF NOT EXISTS idx_conversation_scope ON conversation (scope, updated_at DESC)')
   migrateChapterWordCount(db)

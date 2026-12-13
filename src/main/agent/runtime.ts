@@ -7,8 +7,10 @@ import * as outlineRepo from '../db/outline.repo'
 import * as conversationRepo from '../db/conversation.repo'
 import {
   collectReferencedChapterOrders,
+  collectSelectionReferences,
   describeAgentTargets,
   parseAgentTargets,
+  selectChapterContent,
   type BookSnapshot
 } from './targets'
 import {
@@ -53,8 +55,8 @@ import type {
 const MAX_STEPS = 12
 // 全局向导没有作品上下文、只有方案卡一个工具，预算收紧到 4 步，防止空转烧 token
 const GLOBAL_MAX_STEPS = 4
-// 「只输出文本、既没调用工具也没结束」的连续容忍次数：模型常先说明再行动，
-// 一次就判定结束会让任务停在计划阶段，给两次机会再兜底收尾
+// 「只输出文本、既没调用工具也没结束」的提醒次数：模型常先说明再行动，
+// 一次就判失败会让任务停在计划阶段；给两次机会，仍未调用 finish 则任务失败
 const MAX_MISSING_FINISH_RETRIES = 2
 // finish 未携带文本时补在正文末尾的固定收尾语
 const FINISH_NOTICE = '当前任务已完成。'
@@ -133,15 +135,18 @@ const ASK_MODE_GUARD = [
 /**
  * 组装解析 @ 引用所需的书籍快照。
  * 只为「被提到的章节」加载正文，避免一次任务把全书正文读进内存。
+ * 章节序号按展示口径（1 起）匹配，正文读取失败的章节继续按无正文处理。
  */
 function buildBookSnapshot(projectId: string, goal: string): BookSnapshot {
   const orders = new Set(collectReferencedChapterOrders(goal))
-  const chapters = chapterRepo.listChapters(projectId).map((chapter) => ({
-    id: chapter.id,
-    title: chapter.title,
-    order: chapter.order,
-    ...(orders.has(chapter.order) ? { content: chapterRepo.getChapter(chapter.id).content } : {})
-  }))
+  const chapters = selectChapterContent(chapterRepo.listChapters(projectId), orders, (chapterId) => {
+    try {
+      return chapterRepo.getChapter(chapterId).content
+    } catch (err) {
+      console.warn('[agent] 读取章节正文失败，按无正文继续', chapterId, err)
+      return undefined
+    }
+  })
   const nodes = outlineRepo.getOutline(projectId).map((node) => ({
     id: node.id,
     type: node.type,
@@ -154,17 +159,27 @@ function buildBookSnapshot(projectId: string, goal: string): BookSnapshot {
 
 /** 解析目标并生成提示行；解析失败不影响任务执行（模型仍能读到原文） */
 function resolveTargets(
-  projectId: string,
+  book: BookSnapshot | null,
   goal: string,
   provided?: AgentTarget[]
 ): { targets: AgentTarget[]; lines: string[] } {
+  if (!book) return { targets: [], lines: [] }
   try {
-    const book = buildBookSnapshot(projectId, goal)
     const targets = provided?.length ? provided : parseAgentTargets(goal, book)
     return { targets, lines: describeAgentTargets(targets, book) }
   } catch (err) {
     console.warn('[agent] 解析 @ 引用失败，按无引用继续', err)
     return { targets: [], lines: [] }
+  }
+}
+
+/** 构建书籍快照：读取失败时降级为空（引用解析与原文采集都不阻塞任务） */
+function loadBookSnapshot(projectId: string, goal: string): BookSnapshot | null {
+  try {
+    return buildBookSnapshot(projectId, goal)
+  } catch (err) {
+    console.warn('[agent] 读取书籍快照失败，按无引用继续', err)
+    return null
   }
 }
 
@@ -200,7 +215,15 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
   const historyMessages = buildHistoryMessages(
     conversationRepo.listMessages(conversation.id, HISTORY_MESSAGE_LIMIT)
   )
-  conversationRepo.appendMessage({ conversationId: conversation.id, role: 'user', content: goal })
+  // 引用解析与原文采集共用一份书籍快照：@选段 的正文同时用于提示词与消息留档
+  const book = scope === 'project' && projectId ? loadBookSnapshot(projectId, goal) : null
+  const references = book ? collectSelectionReferences(goal, book) : []
+  conversationRepo.appendMessage({
+    conversationId: conversation.id,
+    role: 'user',
+    content: goal,
+    references
+  })
   const task = agentRepo.createTask({
     scope,
     projectId,
@@ -230,7 +253,7 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
   const toolsWithProtocol = [...tools, ...buildProtocolToolDefinitions()]
   const { lines: targetLines } =
     scope === 'project' && projectId
-      ? resolveTargets(projectId, goal, input.targets)
+      ? resolveTargets(book, goal, input.targets)
       : { lines: [] }
   const businessPrompt =
     scope === 'global' || !projectId
@@ -291,6 +314,8 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
       const STREAM_TAIL_HOLD = 16
       let thoughtBuffer = ''
       let thoughtBroadcast = 0
+      // 推理模型的 reasoning_content 单独累积：它与决策说明一起构成历史里的思考过程
+      let reasoningBuffer = ''
       let reactRaw = ''
       let answerBroadcast = 0
       let leakSuppressed = false
@@ -354,7 +379,9 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
 
       // 推理模型的思考过程单独广播，和正文/工具输出分开渲染
       const onReasoning = (delta: string): void => {
-        if (delta) broadcast(IPC_EVENTS.agentThinking, { taskId: task.id, delta })
+        if (!delta) return
+        reasoningBuffer += delta
+        broadcast(IPC_EVENTS.agentThinking, { taskId: task.id, delta })
       }
 
       let modelTurn: AgentModelTurn
@@ -416,6 +443,21 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
         (name) => getTool(name, scope, { readOnly }) !== undefined
       )
 
+      // 思考过程与决策说明合并落库（thinking 角色）：刷新/切换会话后按统一格式回看。
+      // 说明被兜底提升为正文时只记 reasoning，避免同一段话在历史里出现两次。
+      const thought = stripProtocolMarkup(turn.thought).trim()
+      const thoughtPromoted = !turn.text && Boolean(thought) && turn.finished
+      const thinking = [reasoningBuffer.trim(), leakSuppressed || thoughtPromoted ? '' : thought]
+        .filter(Boolean)
+        .join('\n\n')
+      if (thinking) {
+        conversationRepo.appendMessage({
+          conversationId: conversation.id,
+          role: 'thinking',
+          content: thinking
+        })
+      }
+
       // 本轮通过 text_output / finish 产出的正文统一落库：流式已展示，这里保证刷新后可回看
       if (turn.text) persistReply(turn.text)
 
@@ -438,7 +480,8 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
       }
 
       // 本轮既没有业务工具也没有 finish：模型只输出了文本（常见于「先说明、下一步再调用」）。
-      // 不按措辞判断是否完成，只按结构给两次继续的机会；仍无动作才以已输出内容收尾。
+      // 不按措辞判断是否完成，只按结构提醒调用 finish；finish 是任务唯一的正常终点，
+      // 连续提醒仍未调用就判失败，不会在没有 finish 的情况下把任务标记为完成。
       if (turn.toolCalls.length === 0 && !turn.finished) {
         const visible = (turn.text || turn.thought).trim()
         if (!visible) {
@@ -452,12 +495,9 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
           continue
         }
         if (missingFinishRetries >= MAX_MISSING_FINISH_RETRIES) {
-          // 兜底：内容只出现在思考区时补播到正文区，避免用户看到「没有后续」
-          if (!turn.text) {
-            broadcast(IPC_EVENTS.agentDelta, { taskId: task.id, delta: visible })
-            persistReply(visible)
-          }
-          break
+          throw new Error(
+            `模型连续 ${MAX_MISSING_FINISH_RETRIES} 次没有调用 ${FINISH_TOOL_NAME} 结束任务，请重试`
+          )
         }
         missingFinishRetries += 1
         messages.push({
@@ -467,8 +507,8 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
         messages.push({
           role: 'user',
           content: turn.text
-            ? `答复已通过 ${TEXT_OUTPUT_TOOL_NAME} 输出；如还需要收尾，可再补一两句总结，然后调用 ${FINISH_TOOL_NAME} 结束。`
-            : `请调用 ${TEXT_OUTPUT_TOOL_NAME} 输出给用户的完整答复或一两句收尾总结，再调用 ${FINISH_TOOL_NAME} 结束；如需数据，先调用相应工具。`
+            ? `如果已经通过 ${TEXT_OUTPUT_TOOL_NAME} 完成了结论的输出，可直接调用 ${FINISH_TOOL_NAME} 结束（${FINISH_TOOL_NAME} 的 text 参数始终可选）；如需继续，先调用相应工具。`
+            : `请调用 ${TEXT_OUTPUT_TOOL_NAME} 输出给用户的完整答复，再调用 ${FINISH_TOOL_NAME} 结束（${FINISH_TOOL_NAME} 的 text 参数始终可选）；如需数据，先调用相应工具。`
         })
         continue
       }
@@ -489,15 +529,6 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
               }
             : {})
         })
-        // 决策说明写入会话：刷新后仍能按「说明 → 工具卡片」的顺序回看
-        const narration = stripProtocolMarkup(turn.thought).trim()
-        if (narration) {
-          conversationRepo.appendMessage({
-            conversationId: conversation.id,
-            role: 'assistant',
-            content: narration
-          })
-        }
       }
 
       // 逐个执行工具调用

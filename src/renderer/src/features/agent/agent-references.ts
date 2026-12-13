@@ -61,23 +61,6 @@ export function buildAgentReferenceGroups(
   )
 }
 
-/** 引用 token 语法：与主进程 targets.ts 保持一致 */
-const REFERENCE_TOKEN_SOURCE =
-  '@(?:节点[:：][0-9a-fA-F-]{36}|卷\\s*\\d+|第\\s*\\d+\\s*章(?:\\s*第\\s*\\d+\\s*段)?|\\d+|选中)'
-// 判定单段是否整体是引用用非全局锚定正则，避免 lastIndex 干扰
-const REFERENCE_TOKEN_EXACT = new RegExp(`^(?:${REFERENCE_TOKEN_SOURCE})$`)
-
-// split 需要捕获组才能保留分隔符，否则引用 token 会被直接切掉
-const REFERENCE_SPLIT = new RegExp(`(${REFERENCE_TOKEN_SOURCE})`)
-
-/** 以引用 token 为界切分文本，便于渲染成 chip + 普通文本 */
-export function splitAgentReferenceText(text: string): { text: string; isReference: boolean }[] {
-  return text
-    .split(REFERENCE_SPLIT)
-    .filter((segment) => segment !== '')
-    .map((segment) => ({ text: segment, isReference: REFERENCE_TOKEN_EXACT.test(segment) }))
-}
-
 /** 读取当前项目的 @ 引用候选；任一读取失败时降级为空列表，不阻塞输入 */
 export async function loadAgentReferenceGroups(projectId: string): Promise<AgentReferenceGroup[]> {
   try {
