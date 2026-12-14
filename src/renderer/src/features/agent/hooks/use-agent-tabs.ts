@@ -9,6 +9,7 @@ import type {
   Conversation,
   ConversationMessage,
   ConversationScope,
+  ModelConfig,
   ProposalCard
 } from '@shared/types'
 import { useAppStore } from '@renderer/store/app'
@@ -40,6 +41,8 @@ export interface AgentTab {
   loading: boolean
   /** 运行模式：craft 可修改作品，ask 只读问答（禁止任何修改） */
   mode: AgentMode
+  /** 本会话选择的模型配置 id；null 表示跟随默认模型 */
+  modelId: string | null
   /** 输入区引用 token -> 原文：仅在本次会话内使用，供 chip 悬停展示 */
   referenceTexts: Record<string, string>
 }
@@ -121,6 +124,7 @@ export function createBlankTab(): AgentTab {
     loading: false,
     // 默认 Craft：与旧行为一致，用户可切到 Ask 只读问答
     mode: 'craft',
+    modelId: null,
     referenceTexts: {}
   }
 }
@@ -223,6 +227,8 @@ export function useAgentTabs() {
   const [sending, setSending] = useState(false)
   /** 是否已配置模型：null 表示尚未探测（不显示提示，避免闪烁） */
   const [hasModel, setHasModel] = useState<boolean | null>(null)
+  /** 已配置的模型列表：供输入框下方的模型选择器使用 */
+  const [models, setModels] = useState<ModelConfig[]>([])
 
   const scopeKey = domain === 'global' || !projectId ? GLOBAL_SCOPE_KEY : projectScopeKey(projectId)
   const group = groups[scopeKey]
@@ -290,21 +296,26 @@ export function useAgentTabs() {
     setHistory({ project: projectList, global: globalList })
   }, [])
 
-  // 探测模型配置：未配置时输入框上方提示并拦截发送（A4）
-  useEffect(() => {
-    let cancelled = false
-    void (async () => {
-      try {
-        const models = unwrap(await window.api.model.list())
-        if (!cancelled) setHasModel(models.length > 0)
-      } catch {
-        // 探测失败按「有模型」处理，让主进程给出真实报错
-      }
-    })()
-    return () => {
-      cancelled = true
+  /** 重新读取模型配置：设置页修改模型名称/增删后，回到面板或展开选择器时刷新 */
+  const refreshModels = useCallback(async (): Promise<ModelConfig[]> => {
+    try {
+      const list = unwrap(await window.api.model.list())
+      setModels(list)
+      setHasModel(list.length > 0)
+      return list
+    } catch {
+      // 探测失败按「有模型」处理，让主进程给出真实报错
+      return []
     }
   }, [])
+
+  // 探测模型配置：未配置时输入框上方提示并拦截发送（A4）；窗口重新获得焦点时刷新
+  useEffect(() => {
+    void refreshModels()
+    const onFocus = (): void => void refreshModels()
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [refreshModels])
 
   // 切换域（含切换作品）：确保该域有一套 tab，并在首次进入时回填最近一次会话
   useEffect(() => {
@@ -575,20 +586,29 @@ export function useAgentTabs() {
       const key = scopeKeyRef.current
       if (!tab) return
 
+      // 发送前刷新模型列表：既校验是否已配置，也据最新列表解析本次要用的模型
+      let listedModels: ModelConfig[] | null = null
       try {
-        const models = unwrap(await window.api.model.list())
-        const available = models.length > 0
-        setHasModel(available)
-        if (!available) {
-          updateTab(key, tab.key, (current) => ({
-            ...current,
-            error: '尚未配置模型，请先在「设置」中添加模型'
-          }))
-          return
-        }
+        listedModels = unwrap(await window.api.model.list())
+        setModels(listedModels)
+        setHasModel(listedModels.length > 0)
       } catch {
         // 模型列表读取失败按「已配置」处理，由主进程给出具体报错
       }
+      if (listedModels && listedModels.length === 0) {
+        updateTab(key, tab.key, (current) => ({
+          ...current,
+          error: '尚未配置模型，请先在「设置」中添加模型'
+        }))
+        return
+      }
+
+      // 所选模型已被删除时回退默认模型（不传 modelId 由主进程取默认配置）；
+      // 列表读取失败时保留所选 id，由主进程校验
+      const hasSelectedModel =
+        Boolean(tab.modelId) &&
+        (listedModels === null || listedModels.some((item) => item.id === tab.modelId))
+      const selectedModelId = hasSelectedModel ? (tab.modelId ?? undefined) : undefined
 
       const appendUser = options?.appendUser ?? true
       // 本次输入里仍在使用的引用原文：先挂到本地消息上，发送后还能悬停查看
@@ -629,7 +649,9 @@ export function useAgentTabs() {
             goal,
             conversationId: tab.conversationId ?? undefined,
             // 模式随会话保存：Ask 只读任务由主进程过滤掉全部写/删除工具
-            mode: tab.mode
+            mode: tab.mode,
+            // 按输入框下方选择的模型执行；未选择时省略，由主进程使用默认模型
+            ...(selectedModelId ? { modelId: selectedModelId } : {})
           })
         )
       } catch (err) {
@@ -658,6 +680,17 @@ export function useAgentTabs() {
       const tab = activeTabRef.current
       if (!tab) return
       updateTab(key, tab.key, (current) => ({ ...current, mode }))
+    },
+    [updateTab]
+  )
+
+  /** 切换当前会话使用的模型配置：随 tab 保存，发送时带上 modelId */
+  const setModelId = useCallback(
+    (modelId: string): void => {
+      const key = scopeKeyRef.current
+      const tab = activeTabRef.current
+      if (!tab) return
+      updateTab(key, tab.key, (current) => ({ ...current, modelId }))
     },
     [updateTab]
   )
@@ -902,6 +935,7 @@ export function useAgentTabs() {
     history,
     sending,
     hasModel,
+    models,
     isRunning,
     setActiveKey,
     openConversation,
@@ -910,7 +944,9 @@ export function useAgentTabs() {
     closeTab,
     startNewConversation,
     refreshHistory,
+    refreshModels,
     setMode,
+    setModelId,
     setDraft,
     rememberReferences,
     send,

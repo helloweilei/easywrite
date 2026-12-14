@@ -22,8 +22,16 @@ export function registerAgentHandlers(): void {
   handle(
     IPC_CHANNELS.agent.send,
     agentSendSchema,
-    ({ scope, projectId, conversationId, goal, targets, mode }) => {
-      void runAgentTask({ scope, projectId, goal, conversationId, targets, mode }).catch((err) => {
+    ({ scope, projectId, conversationId, goal, targets, mode, modelId }) => {
+      void runAgentTask({
+        scope,
+        projectId,
+        goal,
+        conversationId,
+        targets,
+        mode,
+        modelId
+      }).catch((err) => {
         console.error('[agent] 任务启动失败', err)
       })
     }

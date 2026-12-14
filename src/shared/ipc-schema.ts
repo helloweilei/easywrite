@@ -75,6 +75,8 @@ export type UpdateProjectInput = z.infer<typeof updateProjectSchema>
 export const saveModelSchema = z.object({
   id: z.string().uuid().optional(),
   provider: z.string().trim().min(1).default('deepseek'),
+  /** 配置名称：用于在 AI 助手的模型选择器中区分不同配置，留空回退为模型名 */
+  name: z.string().trim().max(50).optional(),
   baseUrl: z.string().trim().url('Base URL 不合法'),
   model: z.string().trim().min(1, '模型名不能为空'),
   // 留空表示不修改已保存的密钥
@@ -370,7 +372,9 @@ export const agentSendSchema = z
     goal: z.string().trim().min(1, '请先输入你的需求').max(4000),
     targets: z.array(agentTargetSchema).optional(),
     /** 运行模式：ask 为只读问答，主进程不会注册任何读写/删除工具；缺省 craft */
-    mode: z.enum(['craft', 'ask']).default('craft')
+    mode: z.enum(['craft', 'ask']).default('craft'),
+    /** 指定本次问答使用的模型配置；缺省使用默认模型 */
+    modelId: z.string().uuid().optional()
   })
   .superRefine((value, ctx) => {
     if (value.scope === 'project' && !value.projectId) {

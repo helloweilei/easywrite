@@ -1,6 +1,6 @@
 import { broadcast } from '../utils/events'
 import { IPC_EVENTS } from '@shared/ipc-channels'
-import { getActiveModel } from '../db/model.repo'
+import { getActiveModel, getModelById } from '../db/model.repo'
 import * as agentRepo from '../db/agent.repo'
 import * as chapterRepo from '../db/chapter.repo'
 import * as outlineRepo from '../db/outline.repo'
@@ -119,6 +119,8 @@ export interface AgentRunInput {
   conversationId?: string
   targets?: AgentTarget[]
   mode?: AgentMode
+  /** 指定本次任务使用的模型配置；缺省使用当前默认模型 */
+  modelId?: string
 }
 
 /**
@@ -195,8 +197,9 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
   const projectId = scope === 'project' ? (input.projectId ?? null) : null
   if (scope === 'project' && !projectId) throw new Error('项目会话缺少作品归属')
 
-  // 先确认模型可用：未配置模型时不建会话、不建任务，避免留下空任务与空会话
-  const model = getActiveModel()
+  // 先确认模型可用：未配置模型时不建会话、不建任务，避免留下空任务与空会话；
+  // 用户在输入框下方选择了模型时按所选配置执行，否则回退默认模型
+  const model = input.modelId ? getModelById(input.modelId) : getActiveModel()
 
   const conversation = input.conversationId
     ? conversationRepo.getConversation(input.conversationId)

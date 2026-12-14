@@ -586,6 +586,7 @@ export function AgentPanel() {
     history,
     sending,
     hasModel,
+    models,
     isRunning,
     setActiveKey,
     openConversation,
@@ -594,7 +595,9 @@ export function AgentPanel() {
     closeTab,
     startNewConversation,
     refreshHistory,
+    refreshModels,
     setMode,
+    setModelId,
     setDraft,
     rememberReferences,
     send,
@@ -936,6 +939,10 @@ export function AgentPanel() {
         }
         mode={activeTab?.mode ?? 'craft'}
         onModeChange={setMode}
+        models={models}
+        selectedModelId={activeTab?.modelId ?? null}
+        onModelChange={setModelId}
+        onModelsOpen={() => void refreshModels()}
       />
 
       {/* 会话 tab 右键菜单：渲染侧实现，定位在鼠标处 */}

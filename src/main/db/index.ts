@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS project (
 CREATE TABLE IF NOT EXISTS model_config (
   id         TEXT PRIMARY KEY,
   provider   TEXT NOT NULL,
+  name       TEXT NOT NULL DEFAULT '',
   base_url   TEXT NOT NULL,
   model      TEXT NOT NULL,
   api_key    TEXT NOT NULL DEFAULT '',
@@ -259,6 +260,8 @@ export function getDatabase(): Database.Database {
   ensureColumn(db, 'agent_step', 'category', "TEXT NOT NULL DEFAULT 'read'")
   ensureColumn(db, 'project', 'cover_path', "TEXT NOT NULL DEFAULT ''")
   ensureColumn(db, 'project', 'target_words', 'INTEGER NOT NULL DEFAULT 0')
+  // 模型配置名称：旧库补列后为空串，由 mapper 回退为模型名
+  ensureColumn(db, 'model_config', 'name', "TEXT NOT NULL DEFAULT ''")
   // 文风改为项目属性：同一项目统一使用一种文风
   ensureColumn(db, 'project', 'style_preset_id', "TEXT NOT NULL DEFAULT ''")
   // 项目默认写作技巧（JSON 数组）：Agent 可批量应用，生成时作为未显式指定技巧的回退

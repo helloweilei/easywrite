@@ -12,7 +12,7 @@ export function TopBar({ chatOpen, onToggleChat }: TopBarProps) {
 
   return (
     <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-4">
-      <h1 className="text-sm font-semibold">{projectName || '工作台'}</h1>
+      <h1 className="text-sm font-semibold shrink-0">{projectName || '工作台'}</h1>
 
       <GlobalSearch />
 

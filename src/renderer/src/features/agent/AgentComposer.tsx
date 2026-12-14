@@ -19,7 +19,7 @@ import {
   DropdownMenuTrigger
 } from '@renderer/components/ui/dropdown-menu'
 import { cn } from '@renderer/lib/utils'
-import type { AgentMode } from '@shared/types'
+import type { AgentMode, ModelConfig } from '@shared/types'
 import {
   selectionReferenceLabel,
   splitAgentReferenceText
@@ -55,6 +55,13 @@ interface AgentComposerProps {
   /** 运行模式：craft 可修改作品；ask 只读问答，禁止任何修改 */
   mode: AgentMode
   onModeChange: (mode: AgentMode) => void
+  /** 可选的模型配置列表：底部选择器按名称展示，按 id 切换 */
+  models: ModelConfig[]
+  /** 当前会话选中的模型配置 id；null 表示跟随默认模型 */
+  selectedModelId: string | null
+  onModelChange: (modelId: string) => void
+  /** 展开模型选择器前刷新配置（设置页可能刚改名或新增模型） */
+  onModelsOpen?: () => void
 }
 
 /** 模式菜单项：Ask 为只读问答，主进程不会注册任何写/删除工具 */
@@ -157,7 +164,11 @@ export function AgentComposer({
   referencesEnabled = true,
   placeholder = "提问或输入'/'快捷命令",
   mode,
-  onModeChange
+  onModeChange,
+  models,
+  selectedModelId,
+  onModelChange,
+  onModelsOpen
 }: AgentComposerProps) {
   const localRef = useRef<HTMLDivElement>(null)
   const editorRef = inputRef ?? localRef
@@ -260,6 +271,11 @@ export function AgentComposer({
 
   const popupOpen = mention !== null && candidates.length > 0
   const isEmpty = value.trim().length === 0
+  // 未显式选择（或所选模型已被删除）时回退到默认模型，与实际发送使用的模型一致
+  const selectedModel =
+    models.find((item) => item.id === selectedModelId) ??
+    models.find((item) => item.isDefault) ??
+    models[0]
 
   const submit = (): void => {
     const goal = value.trim()
@@ -511,6 +527,51 @@ export function AgentComposer({
           >
             <Sparkles size={11} /> Skills
           </Button>
+          <DropdownMenu
+            onOpenChange={(open) => {
+              if (open) onModelsOpen?.()
+            }}
+          >
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={models.length === 0}
+                title={
+                  selectedModel
+                    ? `当前模型：${selectedModel.name}（${selectedModel.model}）`
+                    : '请先在设置中配置模型'
+                }
+                className="h-6 min-w-0 gap-0.5 px-1 text-xs font-normal text-foreground"
+              >
+                <span className="min-w-0 truncate">{selectedModel?.name ?? '选择模型'}</span>
+                <ChevronDown size={11} className="shrink-0 text-muted-foreground" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" side="top" className="max-h-64 w-60 overflow-y-auto">
+              {models.map((item) => {
+                const active = item.id === selectedModel?.id
+                return (
+                  <DropdownMenuItem key={item.id} onSelect={() => onModelChange(item.id)}>
+                    <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+                      {active && <Check size={14} />}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-xs font-medium">{item.name}</span>
+                      <span className="block truncate text-[11px] text-muted-foreground">
+                        {item.model}
+                      </span>
+                    </span>
+                    {item.isDefault && (
+                      <span className="shrink-0 rounded bg-accent px-1 text-[10px] text-accent-foreground">
+                        默认
+                      </span>
+                    )}
+                  </DropdownMenuItem>
+                )
+              })}
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button
             variant={running ? 'danger' : 'primary'}
             size="icon"

@@ -167,6 +167,8 @@ export interface ContextPreview {
 export interface ModelConfig {
   id: string
   provider: string
+  /** 用户为配置指定的名称；未填写时回退为模型名 */
+  name: string
   baseUrl: string
   model: string
   temperature: number
