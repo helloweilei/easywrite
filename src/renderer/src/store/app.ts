@@ -4,6 +4,7 @@ import { create } from 'zustand'
 // 写作技巧与文风预设不再是独立视图，统一收进设置的 Tab 中
 export type AppView =
   | 'home'
+  | 'clues'
   | 'world'
   | 'characters'
   | 'chapters'

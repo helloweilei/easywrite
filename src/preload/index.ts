@@ -68,6 +68,7 @@ import type {
   SaveKgEdgeInput,
   SaveKgNodeInput
 } from '@shared/knowledge-graph'
+import type { ClueBoard } from '@shared/clues'
 import {
   IPC_CHANNELS,
   IPC_EVENTS,
@@ -248,7 +249,13 @@ const api = {
     menuPopup: (input: MenuPopupInput) => invoke<void>(IPC_CHANNELS.window.menuPopup, input),
     /** 主题切换时同步 Windows 标题栏 overlay 配色 */
     setTheme: (input: TitleBarThemeInput) => invoke<void>(IPC_CHANNELS.window.setTheme, input),
-    openGraphWindow: (projectId: string) => invoke<void>(IPC_CHANNELS.window.openGraphWindow, { projectId })
+    openGraphWindow: (projectId: string) =>
+      invoke<void>(IPC_CHANNELS.window.openGraphWindow, { projectId })
+  },
+  clue: {
+    get: (projectId: string) => invoke<ClueBoard>(IPC_CHANNELS.clue.get, { projectId }),
+    save: (input: { projectId: string; board: ClueBoard }) =>
+      invoke<ClueBoard>(IPC_CHANNELS.clue.save, input)
   },
   events: {
     /** 订阅任意广播事件（通道受 IpcEventChannel 约束），回调收到事件 payload */

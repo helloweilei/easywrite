@@ -189,6 +189,13 @@ CREATE TABLE IF NOT EXISTS agent_change (
 );
 CREATE INDEX IF NOT EXISTS idx_agent_change_task ON agent_change (task_id);
 
+-- 线索板：每个项目一块自由画布，整份画布文档以 JSON 存储，便于整体读写与后续扩展字段
+CREATE TABLE IF NOT EXISTS clue_board (
+  project_id TEXT PRIMARY KEY,
+  document   TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 -- 知识图谱：人物 / 势力 / 地点 / 物品 / 事件 / 线索 / 设定 节点及其有向关系
 CREATE TABLE IF NOT EXISTS kg_node (
   id          TEXT PRIMARY KEY,

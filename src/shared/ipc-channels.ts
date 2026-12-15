@@ -121,6 +121,10 @@ export const IPC_CHANNELS = {
     menuPopup: 'window:menuPopup',
     setTheme: 'window:setTheme',
     openGraphWindow: 'knowledgeGraph:openGraphWindow',
+  },
+  clue: {
+    get: 'clue:get',
+    save: 'clue:save'
   }
 } as const
 

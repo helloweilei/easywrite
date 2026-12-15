@@ -15,6 +15,7 @@ import { registerPipelineHandlers } from './pipeline'
 import { registerAgentHandlers } from './agent'
 import { registerWindowHandlers } from './window'
 import { registerKnowledgeGraphHandlers } from './knowledge-graph'
+import { registerClueHandlers } from './clue'
 
 /**
  * IPC 注册总入口：按领域分发到各 handler 文件，本文件只做编排。
@@ -41,4 +42,5 @@ export function registerIpcHandlers(): void {
   registerAgentHandlers()
   registerWindowHandlers()
   registerKnowledgeGraphHandlers()
+  registerClueHandlers()
 }
