@@ -17,6 +17,7 @@ import {
   moveNodes,
   removeEdge,
   removeNodes,
+  setEdgeArrow,
   setEdgeStyle,
   updateEdge,
   updateNode
@@ -116,8 +117,8 @@ describe('board-ops 卡片操作', () => {
     const board = boardWith(
       [node(NODE_A), node(NODE_B), node(NODE_C)],
       [
-        { id: EDGE_1, sourceId: NODE_A, targetId: NODE_B, label: '', style: 'solid' },
-        { id: EDGE_2, sourceId: NODE_B, targetId: NODE_C, label: '', style: 'dashed' }
+        { id: EDGE_1, sourceId: NODE_A, targetId: NODE_B, label: '', style: 'solid', arrow: true },
+        { id: EDGE_2, sourceId: NODE_B, targetId: NODE_C, label: '', style: 'dashed', arrow: true }
       ]
     )
     const next = removeNodes(board, [NODE_A])
@@ -133,7 +134,7 @@ describe('board-ops 卡片操作', () => {
         node(NODE_B, { x: 200, y: 100 }),
         node(NODE_C, { x: 500, y: 0 })
       ],
-      [{ id: EDGE_1, sourceId: NODE_A, targetId: NODE_B, label: '导致', style: 'solid' }]
+      [{ id: EDGE_1, sourceId: NODE_A, targetId: NODE_B, label: '导致', style: 'solid', arrow: true }]
     )
     const { board: next, newIds } = duplicateNodes(board, [NODE_A, NODE_B], idSequence(), 30)
     expect(newIds).toHaveLength(2)
@@ -165,7 +166,7 @@ describe('board-ops 连线操作', () => {
   it('支持更新标签、切换预置线型与删除连线', () => {
     const board = boardWith(
       [node(NODE_A), node(NODE_B)],
-      [{ id: EDGE_1, sourceId: NODE_A, targetId: NODE_B, label: '', style: 'solid' }]
+      [{ id: EDGE_1, sourceId: NODE_A, targetId: NODE_B, label: '', style: 'solid', arrow: true }]
     )
     const labeled = updateEdge(board, EDGE_1, { label: '伏笔' })
     expect(labeled.edges[0].label).toBe('伏笔')
@@ -175,6 +176,8 @@ describe('board-ops 连线操作', () => {
     expect(setEdgeStyle(labeled, EDGE_1, 'dashdot').edges[0].style).toBe('dashdot')
     expect(setEdgeStyle(labeled, EDGE_1, 'solid')).toBe(labeled)
     expect(CLUE_EDGE_STYLES).toEqual(['solid', 'dashed', 'dotted', 'dashdot'])
+    expect(setEdgeArrow(labeled, EDGE_1, false).edges[0].arrow).toBe(false)
+    expect(setEdgeArrow(labeled, EDGE_1, true)).toBe(labeled)
     expect(removeEdge(labeled, EDGE_1).edges).toEqual([])
     expect(removeEdge(labeled, EDGE_2)).toBe(labeled)
   })
@@ -201,6 +204,8 @@ describe('clues schema 校验', () => {
       viewport: { x: 0, y: 0, zoom: 1 }
     })
     expect(parsed.edges[0].style).toBe('dashdot')
+    // 旧数据没有 arrow 字段时默认带箭头
+    expect(parsed.edges[0].arrow).toBe(true)
     const fallback = clueBoardSchema.parse({
       nodes: [node(NODE_A), node(NODE_B)],
       edges: [{ id: EDGE_1, sourceId: NODE_A, targetId: NODE_B, style: 'unknown-style' }],
@@ -258,7 +263,14 @@ describe('geometry 坐标与连线几何', () => {
       node(NODE_B, { x: 400, y: 100 })
     ])
     const heights: NodeHeights = { [NODE_A]: 120, [NODE_B]: 80 }
-    const edge = { id: EDGE_1, sourceId: NODE_A, targetId: NODE_B, label: '', style: 'solid' as const }
+    const edge = {
+      id: EDGE_1,
+      sourceId: NODE_A,
+      targetId: NODE_B,
+      label: '',
+      style: 'solid' as const,
+      arrow: true
+    }
     const geometry = getEdgeGeometry(edge, new Map(board.nodes.map((item) => [item.id, item])), heights)
     expect(geometry).not.toBeNull()
     expect(geometry!.start).toEqual({ x: CARD_WIDTH, y: 60 })

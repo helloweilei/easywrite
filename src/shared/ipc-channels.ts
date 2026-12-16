@@ -125,6 +125,26 @@ export const IPC_CHANNELS = {
   clue: {
     get: 'clue:get',
     save: 'clue:save'
+  },
+  library: {
+    listFolders: 'library:listFolders',
+    saveFolder: 'library:saveFolder',
+    deleteFolder: 'library:deleteFolder',
+    listNotes: 'library:listNotes',
+    getNote: 'library:getNote',
+    createNote: 'library:createNote',
+    saveNote: 'library:saveNote',
+    discardEmptyNote: 'library:discardEmptyNote',
+    trashNote: 'library:trashNote',
+    restoreNote: 'library:restoreNote',
+    purgeNote: 'library:purgeNote',
+    clearTrash: 'library:clearTrash',
+    setNotePinned: 'library:setNotePinned',
+    moveNote: 'library:moveNote',
+    importFiles: 'library:importFiles',
+    saveExportFile: 'library:saveExportFile',
+    exportNotes: 'library:exportNotes',
+    saveImage: 'library:saveImage'
   }
 } as const
 

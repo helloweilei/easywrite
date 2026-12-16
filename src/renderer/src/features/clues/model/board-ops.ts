@@ -151,20 +151,26 @@ export function connectNodes(
     (edge) => edge.sourceId === sourceId && edge.targetId === targetId
   )
   if (duplicated) return null
-  const edge: ClueEdge = { id: nextId(), sourceId, targetId, label: '', style }
+  const edge: ClueEdge = { id: nextId(), sourceId, targetId, label: '', style, arrow: true }
   return { board: { ...board, edges: [...board.edges, edge] }, edge }
 }
 
 export function updateEdge(
   board: ClueBoard,
   edgeId: string,
-  patch: Partial<Pick<ClueEdge, 'label' | 'style'>>
+  patch: Partial<Pick<ClueEdge, 'label' | 'style' | 'arrow'>>
 ): ClueBoard {
   let changed = false
   const edges = board.edges.map((edge) => {
     if (edge.id !== edgeId) return edge
     const next = { ...edge, ...patch }
-    if (next.label === edge.label && next.style === edge.style) return edge
+    if (
+      next.label === edge.label &&
+      next.style === edge.style &&
+      next.arrow === edge.arrow
+    ) {
+      return edge
+    }
     changed = true
     return next
   })
@@ -174,6 +180,11 @@ export function updateEdge(
 /** 设置连线线型：无变化时返回原引用，避免误记撤销历史 */
 export function setEdgeStyle(board: ClueBoard, edgeId: string, style: ClueEdgeStyle): ClueBoard {
   return updateEdge(board, edgeId, { style })
+}
+
+/** 设置连线是否带箭头：无变化时返回原引用，避免误记撤销历史 */
+export function setEdgeArrow(board: ClueBoard, edgeId: string, arrow: boolean): ClueBoard {
+  return updateEdge(board, edgeId, { arrow })
 }
 
 export function removeEdge(board: ClueBoard, edgeId: string): ClueBoard {

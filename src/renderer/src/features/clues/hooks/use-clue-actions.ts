@@ -14,6 +14,7 @@ import {
   duplicateNodes,
   removeEdge as removeEdgeOp,
   removeNodes,
+  setEdgeArrow as setEdgeArrowOp,
   setEdgeStyle as setEdgeStyleOp,
   updateEdge,
   updateNode
@@ -39,6 +40,7 @@ export interface ClueActions {
   finishEdgeEdit: (edgeId: string, label: string) => void
   cancelEdgeEdit: () => void
   setEdgeStyle: (edgeId: string, style: ClueEdgeStyle) => void
+  setEdgeArrow: (edgeId: string, arrow: boolean) => void
   removeEdge: (edgeId: string) => void
   connectCards: (sourceId: string, targetId: string) => void
   createConnectedCard: (anchorNodeId: string, direction: ConnectionDirection, world: Point) => void
@@ -163,6 +165,10 @@ export function useClueActions({ boardRef, mutate, state }: ClueActionsOptions):
 
   const setEdgeStyle = useCallback((edgeId: string, style: ClueEdgeStyle): void => {
     mutateRef.current((current) => setEdgeStyleOp(current, edgeId, style))
+  }, [])
+
+  const setEdgeArrow = useCallback((edgeId: string, arrow: boolean): void => {
+    mutateRef.current((current) => setEdgeArrowOp(current, edgeId, arrow))
   }, [])
 
   const removeEdge = useCallback(
@@ -293,6 +299,7 @@ export function useClueActions({ boardRef, mutate, state }: ClueActionsOptions):
     finishEdgeEdit,
     cancelEdgeEdit,
     setEdgeStyle,
+    setEdgeArrow,
     removeEdge,
     connectCards,
     createConnectedCard,

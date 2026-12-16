@@ -12,6 +12,7 @@ import { PipelineView } from './features/pipeline/PipelineView'
 import { WorldView } from './features/world/WorldView'
 import { CharactersView } from './features/characters/CharactersView'
 import { ClueView } from './features/clues/ClueView'
+import { LibraryView } from './features/library/LibraryView'
 
 export default function App() {
   const theme = useThemeStore((s) => s.theme)
@@ -32,6 +33,7 @@ export default function App() {
     <>
       <Layout>
         {view === 'home' && <ProjectHome />}
+        {view === 'library' && <LibraryView />}
         {view === 'settings' && <SettingsView />}
         {inProject && view === 'world' && <WorldView />}
         {inProject && view === 'clues' && <ClueView />}

@@ -69,6 +69,22 @@ import type {
   SaveKgNodeInput
 } from '@shared/knowledge-graph'
 import type { ClueBoard } from '@shared/clues'
+import type {
+  CreateLibraryNoteInput,
+  ExportLibraryNotesInput,
+  ImportLibraryFilesInput,
+  LibraryExportNotesResult,
+  LibraryFolder,
+  LibraryNote,
+  LibraryNoteSummary,
+  ListLibraryNotesInput,
+  MoveLibraryNoteInput,
+  SaveLibraryExportFileInput,
+  SaveLibraryFolderInput,
+  SaveLibraryImageInput,
+  SaveLibraryNoteInput,
+  SetLibraryNotePinnedInput
+} from '@shared/library'
 import {
   IPC_CHANNELS,
   IPC_EVENTS,
@@ -256,6 +272,36 @@ const api = {
     get: (projectId: string) => invoke<ClueBoard>(IPC_CHANNELS.clue.get, { projectId }),
     save: (input: { projectId: string; board: ClueBoard }) =>
       invoke<ClueBoard>(IPC_CHANNELS.clue.save, input)
+  },
+  library: {
+    listFolders: () => invoke<LibraryFolder[]>(IPC_CHANNELS.library.listFolders),
+    saveFolder: (input: SaveLibraryFolderInput) =>
+      invoke<LibraryFolder>(IPC_CHANNELS.library.saveFolder, input),
+    deleteFolder: (id: string) => invoke<void>(IPC_CHANNELS.library.deleteFolder, id),
+    listNotes: (input: ListLibraryNotesInput) =>
+      invoke<LibraryNoteSummary[]>(IPC_CHANNELS.library.listNotes, input),
+    getNote: (id: string) => invoke<LibraryNote>(IPC_CHANNELS.library.getNote, id),
+    createNote: (input: CreateLibraryNoteInput) =>
+      invoke<LibraryNote>(IPC_CHANNELS.library.createNote, input),
+    saveNote: (input: SaveLibraryNoteInput) =>
+      invoke<LibraryNote>(IPC_CHANNELS.library.saveNote, input),
+    discardEmptyNote: (id: string) => invoke<void>(IPC_CHANNELS.library.discardEmptyNote, id),
+    trashNote: (id: string) => invoke<void>(IPC_CHANNELS.library.trashNote, id),
+    restoreNote: (id: string) => invoke<void>(IPC_CHANNELS.library.restoreNote, id),
+    purgeNote: (id: string) => invoke<void>(IPC_CHANNELS.library.purgeNote, id),
+    clearTrash: () => invoke<number>(IPC_CHANNELS.library.clearTrash),
+    setNotePinned: (input: SetLibraryNotePinnedInput) =>
+      invoke<LibraryNote>(IPC_CHANNELS.library.setNotePinned, input),
+    moveNote: (input: MoveLibraryNoteInput) =>
+      invoke<LibraryNote>(IPC_CHANNELS.library.moveNote, input),
+    importFiles: (input: ImportLibraryFilesInput) =>
+      invoke<number | null>(IPC_CHANNELS.library.importFiles, input),
+    saveExportFile: (input: SaveLibraryExportFileInput) =>
+      invoke<string | null>(IPC_CHANNELS.library.saveExportFile, input),
+    exportNotes: (input: ExportLibraryNotesInput) =>
+      invoke<LibraryExportNotesResult | null>(IPC_CHANNELS.library.exportNotes, input),
+    saveImage: (input: SaveLibraryImageInput) =>
+      invoke<string>(IPC_CHANNELS.library.saveImage, input)
   },
   events: {
     /** 订阅任意广播事件（通道受 IpcEventChannel 约束），回调收到事件 payload */

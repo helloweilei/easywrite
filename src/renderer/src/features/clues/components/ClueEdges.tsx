@@ -28,6 +28,7 @@ interface ClueEdgesProps {
   onFinishEdit: (edgeId: string, label: string) => void
   onCancelEdit: () => void
   onSetEdgeStyle: (edgeId: string, style: ClueEdgeStyle) => void
+  onSetEdgeArrow: (edgeId: string, arrow: boolean) => void
   onRemove: (edgeId: string) => void
 }
 
@@ -36,21 +37,79 @@ function stopPointer(event: PointerEvent | MouseEvent): void {
   event.stopPropagation()
 }
 
-/** 线型预览图形：只用带箭头的小线段表达样式，不展示文字 */
+/** 线型预览图形：只展示线段本身，不带箭头，避免与箭头选项混淆 */
 function EdgeStyleGlyph({ style }: { style: ClueEdgeStyle }) {
   const visual = CLUE_EDGE_STYLE_VISUALS[style]
   return (
     <svg width="22" height="10" viewBox="0 0 22 10" aria-hidden="true">
       <path
-        d="M 1 5 H 16"
+        d="M 1 5 H 21"
         fill="none"
         stroke="currentColor"
         strokeWidth={1.5}
         strokeDasharray={visual.dasharray}
         strokeLinecap={visual.linecap}
       />
-      <path d="M 16 2 L 21 5 L 16 8 Z" fill="currentColor" />
     </svg>
+  )
+}
+
+/** 箭头开关预览：有箭头时末端带三角，无箭头时只是一条线段 */
+function EdgeArrowGlyph({ arrow }: { arrow: boolean }) {
+  return (
+    <svg width="22" height="10" viewBox="0 0 22 10" aria-hidden="true">
+      <path
+        d={arrow ? 'M 1 5 H 16' : 'M 1 5 H 21'}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={1.5}
+      />
+      {arrow && <path d="M 16 2 L 21 5 L 16 8 Z" fill="currentColor" />}
+    </svg>
+  )
+}
+
+const EDGE_ARROW_OPTIONS: readonly { value: boolean; label: string }[] = [
+  { value: true, label: '带箭头' },
+  { value: false, label: '不带箭头' }
+]
+
+const PICKER_TRIGGER_CLASS =
+  'flex h-6 items-center gap-0.5 rounded px-1 text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground data-[state=open]:bg-accent data-[state=open]:text-accent-foreground'
+
+interface EdgeArrowPickerProps {
+  value: boolean
+  onChange: (arrow: boolean) => void
+}
+
+/** 箭头下拉选择：触发器展示当前状态图形，展开后选择带箭头或不带箭头 */
+function EdgeArrowPicker({ value, onChange }: EdgeArrowPickerProps) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" aria-label="箭头" className={PICKER_TRIGGER_CLASS}>
+          <EdgeArrowGlyph arrow={value} />
+          <ChevronDown size={10} />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" sideOffset={6} className="min-w-0 p-1">
+        {EDGE_ARROW_OPTIONS.map((option) => (
+          <DropdownMenuItem
+            key={String(option.value)}
+            aria-label={option.label}
+            onSelect={() => onChange(option.value)}
+            className={cn(
+              'h-7 justify-center px-2 py-0',
+              option.value === value
+                ? 'bg-accent text-primary'
+                : 'text-muted-foreground focus:text-accent-foreground'
+            )}
+          >
+            <EdgeArrowGlyph arrow={option.value} />
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
@@ -64,11 +123,7 @@ function EdgeStylePicker({ value, onChange }: EdgeStylePickerProps) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          aria-label="线条样式"
-          className="flex h-6 items-center gap-0.5 rounded px-1 text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground data-[state=open]:bg-accent data-[state=open]:text-accent-foreground"
-        >
+        <button type="button" aria-label="线条样式" className={PICKER_TRIGGER_CLASS}>
           <EdgeStyleGlyph style={value} />
           <ChevronDown size={10} />
         </button>
@@ -104,10 +159,11 @@ interface EdgeLabelProps {
   onFinishEdit: (label: string) => void
   onCancelEdit: () => void
   onSetStyle: (style: ClueEdgeStyle) => void
+  onSetArrow: (arrow: boolean) => void
   onRemove: () => void
 }
 
-/** 连线标签：展示/双击编辑，选中时附带线型选择与删除操作条 */
+/** 连线标签：展示/双击编辑，选中时附带线型、箭头选择与删除操作条 */
 function EdgeLabel({
   edge,
   geometry,
@@ -118,6 +174,7 @@ function EdgeLabel({
   onFinishEdit,
   onCancelEdit,
   onSetStyle,
+  onSetArrow,
   onRemove
 }: EdgeLabelProps) {
   const [draft, setDraft] = useState(edge.label)
@@ -202,6 +259,7 @@ function EdgeLabel({
           onDoubleClick={stopPointer}
         >
           <EdgeStylePicker value={edge.style} onChange={onSetStyle} />
+          <EdgeArrowPicker value={edge.arrow} onChange={onSetArrow} />
           <span className="mx-0.5 h-4 w-px bg-border" />
           <button
             type="button"
@@ -237,6 +295,7 @@ export function ClueEdges({
   onFinishEdit,
   onCancelEdit,
   onSetEdgeStyle,
+  onSetEdgeArrow,
   onRemove
 }: ClueEdgesProps) {
   const geometries = edges
@@ -287,7 +346,13 @@ export function ClueEdges({
                 strokeWidth={selected ? 2 : 1.5}
                 strokeDasharray={styleVisual.dasharray}
                 strokeLinecap={styleVisual.linecap}
-                markerEnd={selected ? 'url(#clue-arrow-selected)' : 'url(#clue-arrow)'}
+                markerEnd={
+                  edge.arrow
+                    ? selected
+                      ? 'url(#clue-arrow-selected)'
+                      : 'url(#clue-arrow)'
+                    : undefined
+                }
               />
               <path
                 d={geometry.path}
@@ -322,6 +387,7 @@ export function ClueEdges({
           onFinishEdit={(label) => onFinishEdit(edge.id, label)}
           onCancelEdit={onCancelEdit}
           onSetStyle={(style) => onSetEdgeStyle(edge.id, style)}
+          onSetArrow={(arrow) => onSetEdgeArrow(edge.id, arrow)}
           onRemove={() => onRemove(edge.id)}
         />
       ))}

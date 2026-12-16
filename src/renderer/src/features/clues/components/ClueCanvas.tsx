@@ -135,6 +135,7 @@ export const ClueCanvas = forwardRef<ClueCanvasHandle, ClueCanvasProps>(function
     finishEdgeEdit,
     cancelEdgeEdit,
     setEdgeStyle,
+    setEdgeArrow,
     removeEdge,
     connectCards,
     createConnectedCard,
@@ -538,6 +539,7 @@ export const ClueCanvas = forwardRef<ClueCanvasHandle, ClueCanvasProps>(function
             onFinishEdit={finishEdgeEdit}
             onCancelEdit={cancelEdgeEdit}
             onSetEdgeStyle={setEdgeStyle}
+            onSetEdgeArrow={setEdgeArrow}
             onRemove={removeEdge}
           />
 

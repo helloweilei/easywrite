@@ -1,8 +1,10 @@
-import { app, BrowserWindow, shell } from 'electron'
+import { app, BrowserWindow, protocol, shell } from 'electron'
 import { join } from 'node:path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
+import { LIBRARY_ASSET_SCHEME } from '@shared/library'
 import { registerIpcHandlers } from './ipc'
 import { closeDatabase } from './db'
+import { handleLibraryAssetRequest } from './services/library-assets'
 import { loadRendererPage } from './windows/renderer-page'
 
 /**
@@ -12,6 +14,14 @@ import { loadRendererPage } from './windows/renderer-page'
  * 但每次启动都会出现。需要调试时按 F12 打开，或设 ELECTRON_DEVTOOLS=1 让启动即打开。
  */
 const devToolsAutoOpen = is.dev && process.env['ELECTRON_DEVTOOLS'] === '1'
+
+// 必须在 app ready 之前声明自定义协议为特权协议，渲染进程才能通过它加载资料库粘贴的本地图片
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: LIBRARY_ASSET_SCHEME,
+    privileges: { standard: true, secure: true, supportFetchAPI: true }
+  }
+])
 
 /** 创建主窗口：统一窗口尺寸、安全偏好与开发/生产加载策略 */
 function createWindow(): void {
@@ -65,6 +75,7 @@ app.whenReady().then(() => {
   })
 
   registerIpcHandlers()
+  protocol.handle(LIBRARY_ASSET_SCHEME, handleLibraryAssetRequest)
   createWindow()
 
   app.on('activate', () => {

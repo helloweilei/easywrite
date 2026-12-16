@@ -83,7 +83,9 @@ export const clueEdgeSchema = z
     sourceId: z.string().uuid(),
     targetId: z.string().uuid(),
     label: z.string().max(CLUE_EDGE_LABEL_MAX).default(''),
-    style: clueEdgeStyleSchema.catch('solid').default('solid')
+    style: clueEdgeStyleSchema.catch('solid').default('solid'),
+    /** 是否在末端绘制箭头，旧数据缺省为带箭头 */
+    arrow: z.boolean().catch(true).default(true)
   })
   .refine((edge) => edge.sourceId !== edge.targetId, {
     message: '连线的两端不能是同一张卡片',

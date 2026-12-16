@@ -196,6 +196,29 @@ CREATE TABLE IF NOT EXISTS clue_board (
   updated_at TEXT NOT NULL
 );
 
+-- 资料库：独立于作品的全局 Markdown 笔记；deleted_at 非空表示在回收站
+CREATE TABLE IF NOT EXISTS library_folder (
+  id         TEXT PRIMARY KEY,
+  name       TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS library_note (
+  id         TEXT PRIMARY KEY,
+  folder_id  TEXT NOT NULL DEFAULT '',
+  title      TEXT NOT NULL DEFAULT '',
+  content    TEXT NOT NULL DEFAULT '',
+  pinned     INTEGER NOT NULL DEFAULT 0,
+  deleted_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_library_note_list
+  ON library_note (deleted_at, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_library_note_folder
+  ON library_note (folder_id);
+
 -- 知识图谱：人物 / 势力 / 地点 / 物品 / 事件 / 线索 / 设定 节点及其有向关系
 CREATE TABLE IF NOT EXISTS kg_node (
   id          TEXT PRIMARY KEY,
