@@ -605,28 +605,39 @@ export function AgentPanel() {
     stop,
     decide
   } = useAgentTabs()
-  // 当前是否处于「无作品」的向导域：决定徽标、输入占位与 @ 引用是否可用
+  // 当前是否处于「无作品」的向导域：决定徽标、输入占位与可引用的作品数据
   const isGlobal = domain === 'global'
 
-  // @ 引用候选：仅项目域需要（全局向导没有可引用的作品数据），章节/大纲变化后刷新
+  // @ 引用候选：全局域只加载资料库（作品无关），项目域再加章节/卷；资料库或作品结构变化后刷新
   const [referenceGroups, setReferenceGroups] = useState<AgentReferenceGroup[]>([])
   useEffect(() => {
-    if (isGlobal || !projectId) {
-      setReferenceGroups([])
-      return
-    }
+    const scopedProjectId = isGlobal ? null : projectId
     let cancelled = false
+    let reloadTimer: number | null = null
     const load = async (): Promise<void> => {
-      const groups = await loadAgentReferenceGroups(projectId)
+      const groups = await loadAgentReferenceGroups(scopedProjectId)
       if (!cancelled) setReferenceGroups(groups)
     }
     void load()
-    const offChapter = window.api.events.on(IPC_EVENTS.chapterChanged, () => void load())
-    const offOutline = window.api.events.on(IPC_EVENTS.outlineChanged, () => void load())
+    const offs: (() => void)[] = []
+    if (scopedProjectId) {
+      offs.push(window.api.events.on(IPC_EVENTS.chapterChanged, () => void load()))
+      offs.push(window.api.events.on(IPC_EVENTS.outlineChanged, () => void load()))
+    }
+    // 资料库自动保存会连续广播，稍作合并避免频繁重载候选列表
+    offs.push(
+      window.api.events.on(IPC_EVENTS.libraryChanged, () => {
+        if (reloadTimer !== null) window.clearTimeout(reloadTimer)
+        reloadTimer = window.setTimeout(() => {
+          reloadTimer = null
+          void load()
+        }, 400)
+      })
+    )
     return () => {
       cancelled = true
-      offChapter()
-      offOutline()
+      if (reloadTimer !== null) window.clearTimeout(reloadTimer)
+      for (const off of offs) off()
     }
   }, [isGlobal, projectId])
 
@@ -932,8 +943,13 @@ export function AgentPanel() {
         onStop={stop}
         referenceGroups={referenceGroups}
         referenceTexts={activeTab?.referenceTexts ?? {}}
-        // 全局向导没有作品可引用：@ 按钮置灰并提示（D2）
-        referencesEnabled={!isGlobal}
+        onReferenceInsert={(reference) => {
+          if (reference.referenceText) {
+            rememberReferences({ [reference.insert]: reference.referenceText })
+          }
+        }}
+        // 有可引用项时才启用 @：项目域为章节/卷/资料库，全局域为资料库笔记
+        referencesEnabled={referenceGroups.some((group) => group.items.length > 0)}
         placeholder={
           isGlobal ? '说说你想写的故事，或让我帮你起个点子' : "提问或输入'/'快捷命令"
         }

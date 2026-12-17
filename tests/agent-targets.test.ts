@@ -94,6 +94,16 @@ describe('parseAgentTargets', () => {
       { kind: 'chapter', chapterId: 'c3' }
     ])
   })
+
+  it('资料库笔记引用不干扰章节引用解析', () => {
+    expect(
+      parseAgentTargets(
+        '@资料:11111111-1111-4111-8111-111111111111 与 @第3章',
+        BOOK
+      )
+    ).toEqual([{ kind: 'chapter', chapterId: 'c3' }])
+    expect(collectReferencedChapterOrders('@资料:11111111-1111-4111-8111-111111111111')).toEqual([])
+  })
 })
 
 describe('describeAgentTargets', () => {

@@ -160,6 +160,8 @@ export const IPC_EVENTS = {
   charactersChanged: 'characters:changed',
   skillChanged: 'skill:changed',
   styleChanged: 'style:changed',
+  /** 资料库笔记或文件夹变更（新建/保存/删除等），供 Agent 刷新 @ 引用候选 */
+  libraryChanged: 'library:changed',
   pipelineProgress: 'pipeline:progress',
   pipelineDone: 'pipeline:done',
   pipelineError: 'pipeline:error',

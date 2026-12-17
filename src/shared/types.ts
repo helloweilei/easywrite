@@ -273,9 +273,11 @@ export interface AgentChangePreview {
 
 /** 用户输入中的 @ 引用解析结果（@第3章 / @选中 / @选段:3:120-180 / @第3章第2段 / @卷1 / @节点:<id>） */
 export interface AgentTarget {
-  kind: 'chapter' | 'range' | 'paragraph' | 'volume' | 'node'
+  kind: 'chapter' | 'range' | 'paragraph' | 'volume' | 'node' | 'note'
   chapterId?: string
   nodeId?: string
+  /** 资料库笔记 id（kind='note'） */
+  noteId?: string
   start?: number
   end?: number
   /** 内容指纹，写入前校验漂移 */
@@ -331,13 +333,14 @@ export interface ConversationToolResult {
 
 /** 用户引用的一段原文：token 与输入里的引用标记一一对应 */
 export interface AgentReferenceSnippet {
-  /** 输入中的引用 token（如 @选段:1:182-276） */
+  /** 输入中的引用 token（如 @选段:1:182-276 / @资料:<id>） */
   token: string
-  chapterId: string
+  /** 章节选区引用的定位信息；资料库笔记引用只使用 token 与 text */
+  chapterId?: string
   /** 章节展示序号（1 起） */
-  chapterNumber: number
-  start: number
-  end: number
+  chapterNumber?: number
+  start?: number
+  end?: number
   /** 引用时的原文，供提示词直接使用与悬停展示，避免模型再次检索 */
   text: string
 }

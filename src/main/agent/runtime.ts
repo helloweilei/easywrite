@@ -5,6 +5,13 @@ import * as agentRepo from '../db/agent.repo'
 import * as chapterRepo from '../db/chapter.repo'
 import * as outlineRepo from '../db/outline.repo'
 import * as conversationRepo from '../db/conversation.repo'
+import * as libraryRepo from '../db/library.repo'
+import {
+  collectLibraryReferences,
+  describeLibraryReferences,
+  type LibraryReferenceNote
+} from './library-reference'
+import { extractLibraryReferenceIds } from '@shared/agent-reference-token'
 import {
   collectReferencedChapterOrders,
   collectSelectionReferences,
@@ -186,6 +193,24 @@ function loadBookSnapshot(projectId: string, goal: string): BookSnapshot | null 
 }
 
 /**
+ * 读取用户通过 @资料:<id> 引用的资料库笔记（全局域与项目域都可用）。
+ * 单篇读取失败或已在回收站时跳过，避免一条失效引用阻塞任务。
+ */
+function loadLibraryReferences(goal: string): LibraryReferenceNote[] {
+  const notes: LibraryReferenceNote[] = []
+  for (const noteId of extractLibraryReferenceIds(goal)) {
+    try {
+      const note = libraryRepo.getNote(noteId)
+      if (note.deletedAt) continue
+      notes.push({ id: note.id, title: note.title, content: note.content })
+    } catch {
+      // 笔记不存在或已被彻底删除：忽略该引用
+    }
+  }
+  return notes
+}
+
+/**
  * 执行一个 Agent 任务：计划-执行循环。
  * read 工具直接执行；write/delete 走确认流程。
  * 用户消息、工具结果与最终答复写入会话表，供面板回看与切换会话。
@@ -218,9 +243,14 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
   const historyMessages = buildHistoryMessages(
     conversationRepo.listMessages(conversation.id, HISTORY_MESSAGE_LIMIT)
   )
-  // 引用解析与原文采集共用一份书籍快照：@选段 的正文同时用于提示词与消息留档
+  // 引用解析与原文采集共用一份书籍快照：@选段 的正文同时用于提示词与消息留档；
+  // 资料库引用独立于作品，全局向导与项目会话都支持
   const book = scope === 'project' && projectId ? loadBookSnapshot(projectId, goal) : null
-  const references = book ? collectSelectionReferences(goal, book) : []
+  const libraryNotes = loadLibraryReferences(goal)
+  const references = [
+    ...(book ? collectSelectionReferences(goal, book) : []),
+    ...collectLibraryReferences(goal, libraryNotes)
+  ]
   conversationRepo.appendMessage({
     conversationId: conversation.id,
     role: 'user',
@@ -258,11 +288,16 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
     scope === 'project' && projectId
       ? resolveTargets(book, goal, input.targets)
       : { lines: [] }
+  const libraryLines = describeLibraryReferences(libraryNotes)
   const businessPrompt =
     scope === 'global' || !projectId
-      ? buildGlobalWizardPrompt()
+      ? buildGlobalWizardPrompt(libraryLines)
       : // 任务涉及角色（点名角色、人设/起名类需求）时自动追加「角色起名」技巧
-        appendAutoNamingGuidance(buildAgentSystemPrompt(projectId, targetLines), projectId, goal)
+        appendAutoNamingGuidance(
+          buildAgentSystemPrompt(projectId, targetLines, libraryLines),
+          projectId,
+          goal
+        )
 
   /**
    * 系统提示按模式注入协议说明：业务提示只讲业务规则，

@@ -349,9 +349,10 @@ export type ImportChaptersInput = z.infer<typeof importChaptersSchema>
 
 /** 用户输入里的 @ 引用目标；迭代 1 透传不解析，迭代 3 由 parseAgentTargets 产出 */
 export const agentTargetSchema = z.object({
-  kind: z.enum(['chapter', 'range', 'paragraph', 'volume', 'node']),
+  kind: z.enum(['chapter', 'range', 'paragraph', 'volume', 'node', 'note']),
   chapterId: z.string().uuid().optional(),
   nodeId: z.string().uuid().optional(),
+  noteId: z.string().uuid().optional(),
   start: z.number().int().min(0).optional(),
   end: z.number().int().min(0).optional(),
   fingerprint: z.string().min(8).max(64).optional()

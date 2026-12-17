@@ -86,6 +86,7 @@ function dedupe(targets: AgentTarget[]): AgentTarget[] {
       target.kind,
       target.chapterId ?? '',
       target.nodeId ?? '',
+      target.noteId ?? '',
       target.start ?? '',
       target.end ?? ''
     ].join(':')

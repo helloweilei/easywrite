@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronLeft,
   FileText,
+  Library,
   Sparkles,
   Square
 } from 'lucide-react'
@@ -21,6 +22,7 @@ import {
 import { cn } from '@renderer/lib/utils'
 import type { AgentMode, ModelConfig } from '@shared/types'
 import {
+  libraryReferenceLabel,
   selectionReferenceLabel,
   splitAgentReferenceText
 } from '@shared/agent-reference-token'
@@ -41,10 +43,12 @@ interface AgentComposerProps {
   onStop: () => void
   /** 供外部聚焦输入区（重新编辑后自动聚焦） */
   inputRef?: RefObject<HTMLDivElement>
-  /** 两级 @ 引用候选：先选类型（章节/卷），再选具体条目 */
+  /** 两级 @ 引用候选：先选类型（章节/卷/资料库），再选具体条目 */
   referenceGroups: AgentReferenceGroup[]
   /** 引用 token -> 原文：选区 chip 悬停时展示完整内容 */
   referenceTexts: Record<string, string>
+  /** 插入引用后通知上层记录引用原文（如资料库笔记摘要），供消息 chip 悬停与发送 */
+  onReferenceInsert?: (reference: AgentReference) => void
   /**
    * @ 引用是否可用：全局向导没有作品可引用，
    * 关闭时按钮置灰、手打 @ 也不弹候选（否则用户点了只会得到空列表）。
@@ -88,7 +92,8 @@ const CHIP_REMOVE_CLASS =
 /** 引用类型图标：新增类型时在这里补一个即可 */
 const KIND_ICON: Record<AgentReferenceKindId, typeof FileText> = {
   chapter: FileText,
-  volume: BookOpen
+  volume: BookOpen,
+  library: Library
 }
 
 /** 候选弹层最多展示条数 */
@@ -161,6 +166,7 @@ export function AgentComposer({
   inputRef,
   referenceGroups,
   referenceTexts,
+  onReferenceInsert,
   referencesEnabled = true,
   placeholder = "提问或输入'/'快捷命令",
   mode,
@@ -229,6 +235,7 @@ export function AgentComposer({
       const label =
         items.find((item) => item.insert === segment.text)?.label ??
         selectionReferenceLabel(segment.text) ??
+        libraryReferenceLabel(segment.text) ??
         segment.text.slice(1)
       editor.appendChild(
         createChip({ label, insert: segment.text }, referenceTexts[segment.text])
@@ -318,7 +325,7 @@ export function AgentComposer({
     }
     range.deleteContents()
 
-    const chip = createChip(reference)
+    const chip = createChip(reference, reference.referenceText ?? referenceTexts[reference.insert])
     range.insertNode(chip)
     const space = document.createTextNode(' ')
     chip.after(space)
@@ -331,6 +338,7 @@ export function AgentComposer({
 
     setMention(null)
     syncFromEditor()
+    onReferenceInsert?.(reference)
   }
 
   const selectCandidate = (candidate: (typeof candidates)[number]): void => {
@@ -446,7 +454,9 @@ export function AgentComposer({
           <Button
             variant="ghost"
             size="icon"
-            title={referencesEnabled ? '引用章节或卷' : '打开作品后可引用章节'}
+            title={
+              referencesEnabled ? '引用章节、卷或资料库' : '打开作品或添加资料库笔记后可引用'
+            }
             disabled={disabled || !referencesEnabled}
             onClick={openReferences}
             className="h-6 w-6 rounded text-muted-foreground"
