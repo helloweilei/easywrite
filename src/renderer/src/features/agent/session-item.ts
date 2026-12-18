@@ -1,10 +1,14 @@
 import type { AgentStep, ProposalCard } from '@shared/types'
+import type { UserChoiceAnswer, UserChoicePrompt } from '@shared/choice'
 
 /** chip 悬停展示所需的引用原文（时间线只关心 token 与文本） */
 export interface SessionReferenceText {
   token: string
   text: string
 }
+
+/** 选项卡状态：等待用户选择 / 已选择 / 已取消（任务被停止或步骤失败） */
+export type SessionChoiceStatus = 'pending' | 'answered' | 'cancelled'
 
 /**
  * Agent 会话时间线上的一条内容。
@@ -25,3 +29,13 @@ export type SessionItem =
   | { kind: 'tool'; id: string; tool: string | null; ok: boolean; content: string }
   /** 全局向导产出的作品方案卡（结构化数据，渲染成卡片而非普通气泡） */
   | { kind: 'proposal'; id: string; card: ProposalCard }
+  /** user.choice 选项卡片：实时等待或历史回看共用，stepId 用于回传选择 */
+  | {
+      kind: 'choice'
+      id: string
+      stepId: string
+      taskId: string
+      prompt: UserChoicePrompt
+      status: SessionChoiceStatus
+      answer?: UserChoiceAnswer
+    }

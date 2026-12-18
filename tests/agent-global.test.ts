@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { PROPOSAL_TOOL_NAME } from '../src/shared/types'
+import { CHOICE_TOOL_NAME } from '../src/shared/choice'
 import { agentConversationsSchema, agentSendSchema } from '../src/shared/ipc-schema'
 import {
   buildToolDefinitions,
@@ -13,6 +14,7 @@ import {
   proposalCardSchema,
   registerProposalTool
 } from '../src/main/agent/tools/proposal-tool'
+import { registerChoiceTool } from '../src/main/agent/tools/choice-tool'
 
 const PROJECT_ID = '11111111-1111-4111-8111-111111111111'
 /** 测试替身：模拟一个未声明可用域的业务工具（默认应只在项目域可见） */
@@ -45,8 +47,9 @@ describe('agentConversationsSchema 会话域', () => {
 })
 
 describe('工具域隔离', () => {
-  // 模块级注册一次，保证后续用例看到方案卡工具与一个项目域替身工具
+  // 模块级注册一次，保证后续用例看到方案卡工具、选项选择工具与一个项目域替身工具
   registerProposalTool()
+  registerChoiceTool()
   registerTool({
     name: PROJECT_ONLY_TOOL,
     description: '测试替身：项目域工具',
@@ -56,14 +59,18 @@ describe('工具域隔离', () => {
     run: async () => null
   })
 
-  it('方案卡工具只对 global 域可见', () => {
+  it('方案卡只对 global 域可见，选项选择工具两个域都可用', () => {
     expect(getTool(PROPOSAL_TOOL_NAME, 'global')).toBeDefined()
     expect(getTool(PROPOSAL_TOOL_NAME, 'project')).toBeUndefined()
+    expect(getTool(CHOICE_TOOL_NAME, 'global')).toBeDefined()
+    expect(getTool(CHOICE_TOOL_NAME, 'project')).toBeDefined()
   })
 
-  it('全局域的工具清单只有方案卡，不含任何读写作品的业务工具', () => {
+  it('全局域的工具清单只有方案卡与选项选择工具，不含任何读写作品的业务工具', () => {
     const names = buildToolDefinitions('global').map((item) => item.function.name)
-    expect(names).toEqual([PROPOSAL_TOOL_NAME])
+    expect(names).toHaveLength(2)
+    expect(names).toContain(PROPOSAL_TOOL_NAME)
+    expect(names).toContain(CHOICE_TOOL_NAME)
   })
 
   it('项目域的工具清单不含方案卡', () => {
@@ -99,8 +106,8 @@ describe('Ask 只读模式', () => {
     )
     expect(names).toContain(PROJECT_ONLY_TOOL)
     expect(names).not.toContain(WRITE_ONLY_TOOL)
-    // 全局域的方案卡是 read，Ask 模式下仍然可用
-    expect(buildToolDefinitions('global', { readOnly: true })).toHaveLength(1)
+    // 全局域的方案卡与选项选择都是 read，Ask 模式下仍然可用
+    expect(buildToolDefinitions('global', { readOnly: true })).toHaveLength(2)
   })
 
   it('只读模式下按名字也取不到写工具', () => {

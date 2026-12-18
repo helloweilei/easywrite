@@ -3,6 +3,7 @@ import { registerWriteTools } from '../agent/tools/write-tools'
 import { registerStructureTools } from '../agent/tools/structure-tools'
 import { registerConfigTools } from '../agent/tools/config-tools'
 import { registerProposalTool } from '../agent/tools/proposal-tool'
+import { registerChoiceTool } from '../agent/tools/choice-tool'
 import { registerProjectHandlers } from './project'
 import { registerModelHandlers } from './model'
 import { registerChapterHandlers } from './chapter'
@@ -24,12 +25,13 @@ import { registerLibraryHandlers } from './library'
  */
 export function registerIpcHandlers(): void {
   // Agent 工具注册（幂等）：读工具（迭代 1）+ 正文写工具（迭代 2）+ 结构与配置写工具（迭代 3）
-  // + 全局向导的方案卡工具（仅 global 域可见，不写库）
+  // + 全局向导的方案卡工具（仅 global 域可见，不写库）+ 选项选择工具（弹选项卡，不写库）
   registerReadTools()
   registerWriteTools()
   registerStructureTools()
   registerConfigTools()
   registerProposalTool()
+  registerChoiceTool()
 
   registerProjectHandlers()
   registerModelHandlers()

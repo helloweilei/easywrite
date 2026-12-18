@@ -110,6 +110,9 @@ export function zodToJsonSchema(schema: z.ZodTypeAny): Record<string, unknown> {
   const def = schema._def
 
   switch (def.typeName) {
+    // superRefine / transform 等包装不改变对象字段结构，解开后按内层 schema 生成
+    case 'ZodEffects':
+      return zodToJsonSchema(def.schema)
     case 'ZodObject': {
       const shape = def.shape() as Record<string, z.ZodTypeAny>
       const properties: Record<string, unknown> = {}

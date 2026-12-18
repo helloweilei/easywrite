@@ -49,6 +49,8 @@ import {
 } from './protocol'
 import type { AgentMessage, ToolArgsDelta } from '../llm/client'
 import { PROPOSAL_TOOL_NAME } from '@shared/types'
+import { CHOICE_TOOL_NAME } from '@shared/choice'
+import { cancelPendingChoices } from './tools/choice-tool'
 import { buildHistoryMessages, HISTORY_MESSAGE_LIMIT } from './history'
 import type {
   AgentConfirmDecision,
@@ -77,8 +79,9 @@ const pendingConfirms = new Map<
   { taskId: string; resolve: (decision: AgentConfirmDecision) => void }
 >()
 
-/** 中止指定任务：触发 fetch abort，并唤醒其挂起的确认（按拒绝处理）避免任务卡死 */
+/** 中止指定任务：触发 fetch abort，并唤醒其挂起的确认（按拒绝处理）与选项等待（按取消处理）避免任务卡死 */
 export function stopAgentTask(taskId: string): void {
+  cancelPendingChoices(taskId)
   registry.get(taskId)?.abort()
   for (const [stepId, pending] of pendingConfirms) {
     if (pending.taskId === taskId) {
@@ -609,9 +612,11 @@ export async function runAgentTask(input: AgentRunInput): Promise<void> {
         broadcast(IPC_EVENTS.agentStep, { taskId: task.id, step: finished })
 
         messages.push({ role: 'tool', tool_call_id: call.id, content: resultText })
-        // 方案卡要原样存档才能还原成卡片：摘要化会截断长字段，导致历史里的卡片缺内容
+        // 方案卡与选项卡要原样存档才能还原成卡片：摘要化会截断长字段，导致历史里的卡片缺内容
         const persistSummary =
-          call.name === PROPOSAL_TOOL_NAME && fullResult ? fullResult : resultText
+          (call.name === PROPOSAL_TOOL_NAME || call.name === CHOICE_TOOL_NAME) && fullResult
+            ? fullResult
+            : resultText
         // 工具留痕写入会话：刷新后仍能看到「这一步做了什么、结果如何」
         conversationRepo.appendMessage({
           conversationId: conversation.id,

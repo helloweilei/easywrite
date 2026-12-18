@@ -86,6 +86,8 @@ export const IPC_CHANNELS = {
     send: 'agent:send',
     stop: 'agent:stop',
     confirm: 'agent:confirm',
+    /** 提交 user.choice 选项卡片的选择结果 */
+    choose: 'agent:choose',
     conversations: 'agent:conversations',
     messages: 'agent:messages',
     task: 'agent:task',

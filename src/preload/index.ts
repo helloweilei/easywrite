@@ -50,10 +50,12 @@ import type {
   SaveWorldSectionInput,
   TitleBarThemeInput,
   UpdateProjectInput,
+  AgentChooseInput,
   AgentConfirmInput,
   AgentSendInput,
   AgentStopInput
 } from '@shared/ipc-schema'
+import type { UserChoiceAnswer } from '@shared/choice'
 import type { GenerationOptions } from '@shared/types'
 import type {
   KgAiBuildInput,
@@ -206,6 +208,9 @@ const api = {
     send: (input: AgentSendInput) => invoke<void>(IPC_CHANNELS.agent.send, input),
     stop: (input: AgentStopInput) => invoke<void>(IPC_CHANNELS.agent.stop, input),
     confirm: (input: AgentConfirmInput) => invoke<void>(IPC_CHANNELS.agent.confirm, input),
+    /** 提交选项卡选择：返回用户最终选择（自由输入项带 text） */
+    choose: (input: AgentChooseInput) =>
+      invoke<UserChoiceAnswer>(IPC_CHANNELS.agent.choose, input),
     /** 按域读取会话列表：项目域需带 projectId，全局域不带 */
     conversations: (input: { scope: ConversationScope; projectId?: string }) =>
       invoke<Conversation[]>(IPC_CHANNELS.agent.conversations, input),

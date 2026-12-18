@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { IPC_EVENTS } from '@shared/ipc-channels'
 import { PROPOSAL_TOOL_NAME } from '@shared/types'
+import {
+  CHOICE_TOOL_NAME,
+  normalizeUserChoice,
+  parseUserChoiceResult,
+  userChoiceInputSchema,
+  type UserChoiceAnswer,
+  type UserChoicePrompt,
+  type UserChoiceResult
+} from '@shared/choice'
 import type {
   AgentConfirmDecision,
   AgentMode,
@@ -17,7 +26,7 @@ import { toast } from '@renderer/store/toast'
 import { unwrap } from '@renderer/lib/ipc'
 import type { ConfirmPayload } from '../ConfirmDiffCard'
 import { parseProposalCard } from '../proposal'
-import type { SessionItem } from '../session-item'
+import type { SessionChoiceStatus, SessionItem } from '../session-item'
 import { appendStreamText, appendToolStream } from '../stream-items'
 
 // Agent 多会话状态：按「域」分组（全局向导 / 每个项目各一组），
@@ -110,6 +119,38 @@ function titleFromGoal(goal: string): string {
   return text ? text.slice(0, TITLE_MAX) : DEFAULT_TITLE
 }
 
+/** 宽容解析工具入参 JSON：历史留痕与实时步骤共用，解析失败时保留原文便于排查 */
+function parseToolArguments(raw: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : { raw: parsed }
+  } catch {
+    return { raw }
+  }
+}
+
+/** 把 user.choice 参数还原成界面可渲染的问题与选项；不合法时返回 null（按普通步骤展示） */
+function parseChoicePrompt(args: Record<string, unknown>): UserChoicePrompt | null {
+  const parsed = userChoiceInputSchema.safeParse(args)
+  return parsed.success ? normalizeUserChoice(parsed.data) : null
+}
+
+/** 工具结果 -> 选项卡片最终状态（未作答/null 都视为已取消） */
+function toChoiceOutcome(result: UserChoiceResult | null): {
+  status: SessionChoiceStatus
+  answer?: UserChoiceAnswer
+} {
+  if (!result?.answered) return { status: 'cancelled' }
+  return {
+    status: 'answered',
+    answer: {
+      optionId: result.optionId,
+      label: result.label,
+      ...(result.text ? { text: result.text } : {})
+    }
+  }
+}
+
 export function createBlankTab(): AgentTab {
   return {
     key: crypto.randomUUID(),
@@ -152,6 +193,21 @@ function toToolItem(message: ConversationMessage, seq: number): SessionItem {
     if (card) return { kind: 'proposal', id: message.id, card }
   }
 
+  // 选项卡片：历史里只有工具名、入参与结果，用同一套 schema 还原问题与最终选择
+  if (tool === CHOICE_TOOL_NAME && rawArguments) {
+    const prompt = parseChoicePrompt(parseToolArguments(rawArguments))
+    if (prompt) {
+      return {
+        kind: 'choice',
+        id: message.id,
+        stepId: message.id,
+        taskId: '',
+        prompt,
+        ...toChoiceOutcome(parseUserChoiceResult(summary))
+      }
+    }
+  }
+
   if (!tool || !rawArguments) {
     return {
       kind: 'tool',
@@ -162,13 +218,7 @@ function toToolItem(message: ConversationMessage, seq: number): SessionItem {
     }
   }
 
-  let args: Record<string, unknown> = {}
-  try {
-    const parsed: unknown = JSON.parse(rawArguments)
-    args = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : { raw: parsed }
-  } catch {
-    args = { raw: rawArguments }
-  }
+  const args = parseToolArguments(rawArguments)
 
   const step: AgentStep = {
     id: message.id,
@@ -361,7 +411,8 @@ export function useAgentTabs() {
                       ...tab,
                       conversationId: latest.id,
                       title: latest.title,
-                      items: toSessionItems(messages)
+                      items: toSessionItems(messages),
+                      error: null
                     }
                   : tab
               )
@@ -513,6 +564,61 @@ export function useAgentTabs() {
           ? parseProposalCard(step.result)
           : null
       updateTab(target.scopeKey, target.tabKey, (tab) => {
+        // 选项卡片：开始执行时用入参还原问题与选项占位，完成后按工具结果更新为已作答/已取消
+        if (step.tool === CHOICE_TOOL_NAME) {
+          const prompt = parseChoicePrompt(step.arguments)
+          if (prompt) {
+            const isRunning = step.status === 'running'
+            const existing = tab.items.find(
+              (item) => item.kind === 'choice' && item.stepId === step.id
+            )
+            const withoutStep = tab.items.filter(
+              (item) => !(item.kind === 'step' && item.id === step.id)
+            )
+            if (isRunning) {
+              if (existing) return { ...tab, items: withoutStep }
+              return {
+                ...tab,
+                items: [
+                  ...withoutStep,
+                  {
+                    kind: 'choice',
+                    id: step.id,
+                    stepId: step.id,
+                    taskId: step.taskId,
+                    prompt,
+                    status: 'pending'
+                  }
+                ]
+              }
+            }
+            const outcome = toChoiceOutcome(parseUserChoiceResult(step.result))
+            if (existing) {
+              return {
+                ...tab,
+                items: withoutStep.map((item) =>
+                  item.kind === 'choice' && item.stepId === step.id
+                    ? { ...item, prompt, taskId: step.taskId, ...outcome }
+                    : item
+                )
+              }
+            }
+            return {
+              ...tab,
+              items: [
+                ...withoutStep,
+                {
+                  kind: 'choice',
+                  id: step.id,
+                  stepId: step.id,
+                  taskId: step.taskId,
+                  prompt,
+                  ...outcome
+                }
+              ]
+            }
+          }
+        }
         if (proposal) {
           const withoutStep = tab.items.filter(
             (item) => !(item.kind === 'step' && item.id === step.id)
@@ -549,7 +655,13 @@ export function useAgentTabs() {
         conversationId: event.conversationId || tab.conversationId,
         taskId: event.taskId,
         status: event.status,
-        error: event.status === 'failed' && event.error ? event.error : tab.error
+        // 新一轮任务开始（pending/running）即隐藏上一轮残留的错误提示
+        error:
+          event.status === 'failed' && event.error
+            ? event.error
+            : event.status === 'pending' || event.status === 'running'
+              ? null
+              : tab.error
       }))
       if (event.status === 'done' || event.status === 'failed' || event.status === 'cancelled') {
         void refreshHistory()
@@ -585,6 +697,9 @@ export function useAgentTabs() {
       const tab = activeTabRef.current
       const key = scopeKeyRef.current
       if (!tab) return
+
+      // 重新发送/重试立即隐藏上一轮的错误提示，不必等模型列表加载完成
+      updateTab(key, tab.key, (current) => (current.error ? { ...current, error: null } : current))
 
       // 发送前刷新模型列表：既校验是否已配置，也据最新列表解析本次要用的模型
       let listedModels: ModelConfig[] | null = null
@@ -751,6 +866,57 @@ export function useAgentTabs() {
   )
 
   /**
+   * 提交选项卡片的选择：成功后立即把卡片标成已选（步骤完成事件随后会再确认一次）。
+   * 历史会话里的卡片没有 taskId，不可作答；失败抛错交给卡片提示。
+   */
+  /**
+   * 取消选项卡片：直接停止当前任务（与停止按钮同一路径），卡片置为已取消。
+   * 历史会话里的卡片没有 taskId，不可操作。
+   */
+  const cancelChoice = useCallback(
+    async (stepId: string): Promise<void> => {
+      const key = scopeKeyRef.current
+      const tab = activeTabRef.current
+      if (!tab) return
+      const item = tab.items.find((entry) => entry.kind === 'choice' && entry.stepId === stepId)
+      if (!item || item.kind !== 'choice' || !item.taskId) return
+      unwrap(await window.api.agent.stop({ taskId: item.taskId }))
+      updateTab(key, tab.key, (current) => ({
+        ...current,
+        items: current.items.map((entry) =>
+          entry.kind === 'choice' && entry.stepId === stepId && entry.status === 'pending'
+            ? { ...entry, status: 'cancelled' }
+            : entry
+        )
+      }))
+    },
+    [updateTab]
+  )
+
+  const choose = useCallback(
+    async (stepId: string, optionId: string, text?: string): Promise<void> => {
+      const key = scopeKeyRef.current
+      const tab = activeTabRef.current
+      if (!tab) return
+      const item = tab.items.find((entry) => entry.kind === 'choice' && entry.stepId === stepId)
+      if (!item || item.kind !== 'choice') return
+      if (!item.taskId) throw new Error('该选项来自历史会话，无法再作答')
+      const answer = unwrap(
+        await window.api.agent.choose({ taskId: item.taskId, stepId, optionId, text })
+      )
+      updateTab(key, tab.key, (current) => ({
+        ...current,
+        items: current.items.map((entry) =>
+          entry.kind === 'choice' && entry.stepId === stepId
+            ? { ...entry, status: 'answered', answer }
+            : entry
+        )
+      }))
+    },
+    [updateTab]
+  )
+
+  /**
    * 打开历史会话：已打开则切过去，否则复用该域的空白 tab 或新增 tab。
    * 全局会话可以在打开作品的情况下回看，此时面板切到全局域（仍是向导模式）。
    */
@@ -776,7 +942,12 @@ export function useAgentTabs() {
       let nextGroup: ScopeGroup
       if (opened) {
         tabKey = opened.key
-        nextGroup = { ...current, activeKey: opened.key }
+        nextGroup = {
+          ...current,
+          activeKey: opened.key,
+          // 从历史重新打开会话时隐藏上次残留的错误提示
+          tabs: current.tabs.map((tab) => (tab.key === opened.key ? { ...tab, error: null } : tab))
+        }
       } else if (blank) {
         tabKey = blank.key
         nextGroup = {
@@ -817,7 +988,8 @@ export function useAgentTabs() {
         updateTab(targetKey, tabKey, (tab) => ({
           ...tab,
           items: toSessionItems(messages),
-          loading: false
+          loading: false,
+          error: null
         }))
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
@@ -853,7 +1025,16 @@ export function useAgentTabs() {
       const blank = group.tabs.find(
         (tab) => !tab.conversationId && tab.items.length === 0 && !tab.loading
       )
-      if (blank) return { ...group, activeKey: blank.key }
+      if (blank) {
+        return {
+          ...group,
+          activeKey: blank.key,
+          // 复用的空白 tab 可能残留「尚未配置模型」等错误，进入新会话时一并清掉
+          tabs: group.tabs.map((tab) =>
+            tab.key === blank.key && tab.error ? { ...tab, error: null } : tab
+          )
+        }
+      }
       const tab = createBlankTab()
       return { tabs: [...group.tabs, tab], activeKey: tab.key }
     })
@@ -952,6 +1133,8 @@ export function useAgentTabs() {
     send,
     retry,
     stop,
-    decide
+    decide,
+    choose,
+    cancelChoice
   }
 }

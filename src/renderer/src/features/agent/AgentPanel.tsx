@@ -41,6 +41,7 @@ import { GuideCard } from './GuideCard'
 import { MarkdownContent } from '@renderer/components/ui/markdown-content'
 import { ThinkingTrace } from '@renderer/components/ui/thinking-trace'
 import { ConfirmDiffCard } from './ConfirmDiffCard'
+import { ChoiceCard } from './ChoiceCard'
 import { ProposalCard } from './ProposalCard'
 import { ToolCallCard } from './ToolCallCard'
 import { splitAgentReferenceText } from '@shared/agent-reference-token'
@@ -63,6 +64,14 @@ function RunningHint({ items }: { items: SessionItem[] }) {
   const last = items[items.length - 1]
   // 助手正在流式输出文本时已有可见内容，不再叠加提示
   if (last?.kind === 'message' && last.role === 'assistant') return null
+  if (last?.kind === 'choice' && last.status === 'pending') {
+    return (
+      <div className="flex items-center gap-2 px-1 text-sm text-muted-foreground">
+        <Loader2 size={14} className="animate-spin" />
+        <span>等待你的选择…</span>
+      </div>
+    )
+  }
   const hint =
     last?.kind === 'step' && last.step.status === 'running'
       ? `正在执行 ${last.step.tool}…`
@@ -319,13 +328,29 @@ function SessionItemView({
   item,
   onEdit,
   onCreateProject,
-  onRefreshProposal
+  onRefreshProposal,
+  onChoose,
+  onCancelChoice
 }: {
   item: SessionItem
   onEdit: (content: string, references?: SessionReferenceText[] | null) => void
   onCreateProject: (prefill: ProjectPrefill) => void
   onRefreshProposal: () => void
+  onChoose: (stepId: string, optionId: string, text?: string) => Promise<void>
+  onCancelChoice: (stepId: string) => Promise<void>
 }) {
+  if (item.kind === 'choice') {
+    return (
+      <ChoiceCard
+        stepId={item.stepId}
+        prompt={item.prompt}
+        status={item.status}
+        answer={item.answer}
+        onChoose={onChoose}
+        onCancel={onCancelChoice}
+      />
+    )
+  }
   if (item.kind === 'proposal') {
     return (
       <ProposalCard
@@ -603,7 +628,9 @@ export function AgentPanel() {
     send,
     retry,
     stop,
-    decide
+    decide,
+    choose,
+    cancelChoice
   } = useAgentTabs()
   // 当前是否处于「无作品」的向导域：决定徽标、输入占位与可引用的作品数据
   const isGlobal = domain === 'global'
@@ -894,6 +921,8 @@ export function AgentPanel() {
             onEdit={editMessage}
             onCreateProject={createFromProposal}
             onRefreshProposal={() => editMessage(PROPOSAL_REFRESH_PROMPT)}
+            onChoose={choose}
+            onCancelChoice={cancelChoice}
           />
         ))}
         {activeTab?.confirm && (

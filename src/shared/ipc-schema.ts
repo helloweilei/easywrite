@@ -405,6 +405,16 @@ export const agentConfirmSchema = z.object({
 
 export type AgentConfirmInput = z.infer<typeof agentConfirmSchema>
 
+/** 选项选择：用户提交某个选项（自由输入项同时带上文本） */
+export const agentChooseSchema = z.object({
+  taskId: agentTaskIdSchema,
+  stepId: z.string().uuid(),
+  optionId: z.string().min(1).max(60),
+  text: z.string().max(2000).optional()
+})
+
+export type AgentChooseInput = z.infer<typeof agentChooseSchema>
+
 /** 会话列表：按域查询，全局域不带 projectId */
 export const agentConversationsSchema = z
   .object({

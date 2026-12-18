@@ -1,6 +1,7 @@
 import { IPC_CHANNELS } from '@shared/ipc-channels'
 import {
   agentArchivedListSchema,
+  agentChooseSchema,
   agentConfirmSchema,
   agentConversationSchema,
   agentConversationsSchema,
@@ -13,6 +14,7 @@ import {
 import * as agentRepo from '../db/agent.repo'
 import * as conversationRepo from '../db/conversation.repo'
 import { confirmAgentStep, runAgentTask, stopAgentTask } from '../agent/runtime'
+import { resolveUserChoice } from '../agent/tools/choice-tool'
 import { handle } from './shared'
 
 /** Agent IPC：任务下发/停止、写操作确认、会话与消息读取、任务详情 */
@@ -40,6 +42,12 @@ export function registerAgentHandlers(): void {
   // 确认决策：唤醒运行时里挂起等待确认的写步骤
   handle(IPC_CHANNELS.agent.confirm, agentConfirmSchema, ({ stepId, decision }) =>
     confirmAgentStep(stepId, decision)
+  )
+  // 选项选择：唤醒 user.choice 挂起的步骤，返回用户选择作为卡片最终状态
+  handle(
+    IPC_CHANNELS.agent.choose,
+    agentChooseSchema,
+    ({ taskId, stepId, optionId, text }) => resolveUserChoice(stepId, taskId, optionId, text)
   )
   handle(IPC_CHANNELS.agent.conversations, agentConversationsSchema, ({ scope, projectId }) =>
     conversationRepo.listConversations({ scope, projectId })
