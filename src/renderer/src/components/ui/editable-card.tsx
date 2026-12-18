@@ -21,10 +21,12 @@ interface EditableCardProps {
   streamText?: string
   /** 内容超过预览高度时折叠并给出展开/收起；默认关闭，短内容卡片保持紧凑 */
   collapsible?: boolean
+  /** 折叠时最多显示的正文行数；默认 4 行（与卡片正文 24px 行高对应） */
+  collapsedLines?: number
 }
 
-/** 折叠时正文预览的最大高度（px）：约 4 行（0.875rem 字号 × 1.5 行高） */
-const COLLAPSED_CONTENT_HEIGHT = 96
+/** 卡片正文行高（对应 text-sm + leading-6 的 24px） */
+const CONTENT_LINE_HEIGHT = 24
 
 /**
  * 只读优先的可编辑卡片：默认只读，显式「编辑」进入、保存/取消退出。
@@ -42,8 +44,10 @@ export function EditableCard({
   onEnhance,
   enhanceLabel = 'AI 扩写',
   streamText,
-  collapsible = false
+  collapsible = false,
+  collapsedLines = 4
 }: EditableCardProps) {
+  const collapsedHeight = collapsedLines * CONTENT_LINE_HEIGHT
   const [editing, setEditing] = useState(false)
   const [draftTitle, setDraftTitle] = useState(title)
   const [draftContent, setDraftContent] = useState(content)
@@ -76,12 +80,12 @@ export function EditableCard({
       setContentOverflows(false)
       return
     }
-    const measure = () => setContentOverflows(element.scrollHeight > COLLAPSED_CONTENT_HEIGHT + 1)
+    const measure = () => setContentOverflows(element.scrollHeight > collapsedHeight + 1)
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(element)
     return () => observer.disconnect()
-  }, [collapsible, editing, content])
+  }, [collapsible, editing, content, collapsedHeight])
 
   const startEdit = () => {
     setDraftTitle(title)
@@ -105,7 +109,7 @@ export function EditableCard({
   }
 
   return (
-    <div className="rounded-lg border border-border bg-card p-5 shadow-sm">
+    <div className="min-w-0 rounded-lg border border-border bg-card p-5 shadow-sm">
       <div className="flex items-start gap-2">
         {editing ? (
           <Input
@@ -186,7 +190,7 @@ export function EditableCard({
             ref={contentRef}
             className="relative overflow-hidden"
             // 折叠时限制高度，展开时自适应；展开与否只影响展示，不改数据
-            style={collapsible && !expanded ? { maxHeight: COLLAPSED_CONTENT_HEIGHT } : undefined}
+            style={collapsible && !expanded ? { maxHeight: collapsedHeight } : undefined}
           >
             <p className="whitespace-pre-wrap text-sm leading-6 text-muted-foreground">
               {content || '暂无内容，点击「编辑」补充'}

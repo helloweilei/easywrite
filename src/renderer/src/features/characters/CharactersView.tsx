@@ -100,6 +100,8 @@ export function CharactersView() {
     <PageShell
       title="角色设定"
       description="维护主要角色卡（姓名、人设、背景等），可增删改查。"
+      // 两列卡片需要比默认阅读宽度更宽，内宽仍不超过三列阈值（320×3+间距），保持最多两列
+      contentClassName="max-w-5xl"
       actions={
         <>
           <Button key="add" onClick={() => void addCharacter()}>
@@ -119,7 +121,8 @@ export function CharactersView() {
         </p>
       ) : (
         <>
-          <div className="grid gap-3 sm:grid-cols-2">
+          {/* 列数跟随父容器实际宽度：够宽排两列，被面板挤窄时自动退回单列 */}
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(320px,1fr))] gap-3">
             {pageItems.map((character) => (
               <EditableCard
                 key={character.id}
